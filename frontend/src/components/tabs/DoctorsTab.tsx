@@ -5,6 +5,7 @@ import { DoctorProfile } from '../../types';
 interface DoctorsTabProps {
   doctors: DoctorProfile[];
   setDoctors: React.Dispatch<React.SetStateAction<DoctorProfile[]>>;
+  canManageDoctors: boolean;
 }
 
 const emptyDoctor = (): DoctorProfile => ({
@@ -17,7 +18,7 @@ const emptyDoctor = (): DoctorProfile => ({
   address: '',
 });
 
-export const DoctorsTab: React.FC<DoctorsTabProps> = ({ doctors, setDoctors }) => {
+export const DoctorsTab: React.FC<DoctorsTabProps> = ({ doctors, setDoctors, canManageDoctors }) => {
   const [search, setSearch] = useState('');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editing, setEditing] = useState<DoctorProfile | null>(null);
@@ -111,13 +112,17 @@ export const DoctorsTab: React.FC<DoctorsTabProps> = ({ doctors, setDoctors }) =
             Shared doctor directory used by POS, patient profiles, and OPD visits.
           </p>
         </div>
-        {!isFormOpen && (
+        {!isFormOpen && canManageDoctors && (
           <button type="button" onClick={openNewForm} className="btn-primary px-4 py-2 rounded-xl text-xs">
             <Plus className="w-4 h-4" />
             Add Doctor Profile
           </button>
         )}
       </div>
+
+      {!canManageDoctors && (
+        <p className="text-xs text-text-muted">View-only directory. Contact an administrator to manage doctor profiles.</p>
+      )}
 
       {isFormOpen && (
         <form onSubmit={handleSubmit} className="p-5 rounded-3xl glass-panel space-y-3">
@@ -190,14 +195,16 @@ export const DoctorsTab: React.FC<DoctorsTabProps> = ({ doctors, setDoctors }) =
                 {doctor.clinic && <p className="text-xs text-text-muted mt-1">{doctor.clinic}</p>}
                 {doctor.address && <p className="text-xs text-text-muted mt-1 flex items-start gap-1.5"><MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5" />{doctor.address}</p>}
               </div>
-              <div className="flex shrink-0 items-start gap-1">
-                <button type="button" onClick={() => openEditForm(doctor)} aria-label={`Edit ${doctor.name}`} className="p-2 rounded-lg text-text-muted hover:text-primary hover:bg-primary/10">
-                  <Pencil className="w-4 h-4" />
-                </button>
-                <button type="button" onClick={() => handleDelete(doctor)} aria-label={`Delete ${doctor.name}`} className="p-2 rounded-lg text-text-muted hover:text-rose-600 hover:bg-rose-500/10">
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
+              {canManageDoctors && (
+                <div className="flex shrink-0 items-start gap-1">
+                  <button type="button" onClick={() => openEditForm(doctor)} aria-label={`Edit ${doctor.name}`} className="p-2 rounded-lg text-text-muted hover:text-primary hover:bg-primary/10">
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button type="button" onClick={() => handleDelete(doctor)} aria-label={`Delete ${doctor.name}`} className="p-2 rounded-lg text-text-muted hover:text-rose-600 hover:bg-rose-500/10">
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
             </article>
           ))}
         </div>

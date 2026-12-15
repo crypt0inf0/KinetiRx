@@ -60,6 +60,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isPermitted = (tab: TabType) => {
     if (!currentUser && !userPermissions) return true;
     if (currentUser?.role === 'admin') return true;
+    if (tab === 'doctors' && (currentUser || userPermissions)) return true;
     const permissions = userPermissions || currentUser?.permissions || [];
     return permissions.includes(tab);
   };

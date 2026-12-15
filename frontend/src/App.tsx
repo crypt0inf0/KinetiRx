@@ -829,7 +829,7 @@ export function App() {
   // for real by the server on every request (403 if violated).
   const handleSelectTab = (tab: TabType) => {
     if (!currentUser) return;
-    if (currentUser.role === 'admin' || currentUser.permissions.includes(tab)) {
+    if (tab === 'doctors' || currentUser.role === 'admin' || currentUser.permissions.includes(tab)) {
       setCurrentTab(tab);
     } else {
       alert(`Access Restricted: You do not have permission for the "${tab}" module.`);
@@ -1117,7 +1117,11 @@ export function App() {
             )}
 
             {currentTab === 'doctors' && (
-              <DoctorsTab doctors={doctors} setDoctors={setDoctors} />
+              <DoctorsTab
+                doctors={doctors}
+                setDoctors={setDoctors}
+                canManageDoctors={currentUser.role === 'admin' || currentUser.permissions.includes('doctors')}
+              />
             )}
 
             {/* 10. DAILY EXPENDITURES REGISTER */}
