@@ -8,6 +8,7 @@ export type TabType =
   | 'inward-ocr'
   | 'opd'
   | 'patients'
+  | 'doctors'
   | 'expenses'
   | 'business-dev'
   | 'employee-mgmt'
@@ -19,6 +20,18 @@ export type TabId = TabType;
 export interface MedicineGroup {
   id: string;
   name: string;
+}
+
+export interface DoctorProfile {
+  id: string;
+  name: string;
+  qualification: string;
+  specialty: string;
+  phone: string;
+  clinic: string;
+  address: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Medicine {
@@ -347,6 +360,7 @@ export interface SystemBackupSnapshot {
     opdVisits: number;
     neededMeds: number;
     campaigns: number;
+    doctors: number;
   };
   payload: {
     medicines: Medicine[];
@@ -355,6 +369,7 @@ export interface SystemBackupSnapshot {
     expenses: ExpenseRecord[];
     patients: PatientRecord[];
     patientsDue?: PatientDue[];
+    doctors: DoctorProfile[];
     neededMeds: NeededMedOrder[];
     opdVisits: OPDVisit[];
     marketingCampaigns: MarketingCampaign[];

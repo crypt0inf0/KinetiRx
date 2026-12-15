@@ -14,6 +14,7 @@ import {
   ScanLine,
   ShieldCheck,
   Stethoscope,
+  UserRound,
   Users,
   Wallet,
   X,
@@ -261,6 +262,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <div className="flex items-center space-x-2.5">
                       <IdCard className="w-4 h-4 text-primary" />
                       <span>Patient Profiles</span>
+                    </div>
+                  </button>
+                )}
+
+                {isPermitted('doctors') && (
+                  <button
+                    id="nav-doctors"
+                    onClick={() => handleTabClick('doctors')}
+                    className={navItemClass(isTabActive('doctors'))}
+                  >
+                    <div className="flex items-center space-x-2.5">
+                      <UserRound className="w-4 h-4 text-accent" />
+                      <span>Doctor Profiles</span>
                     </div>
                   </button>
                 )}

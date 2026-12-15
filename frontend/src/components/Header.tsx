@@ -24,6 +24,7 @@ const tabTitles: Record<string, { title: string; subtitle: string }> = {
   'due-khata': { title: 'Patient Due Register', subtitle: 'Patient Dues & Reminders' },
   opd: { title: 'OPD & Re-visit Clinical Register', subtitle: 'OPD Visits & Follow-ups' },
   patients: { title: 'Patient Database Profiles', subtitle: 'Patient Database & History' },
+  doctors: { title: 'Doctor Profiles', subtitle: 'Shared Doctor Directory' },
   'medicine-orders': { title: 'Special Medicine Need Orders', subtitle: 'Urgent Medicine Procurement Log' },
   inventory: { title: 'Medicine Stock Management', subtitle: 'Medicine Stock, Racks & Distributors' },
   'inward-ocr': { title: 'Supplier Purchase Bill Auto-Scan (OCR)', subtitle: 'Distributor Invoice Scan & Auto-Stock' },

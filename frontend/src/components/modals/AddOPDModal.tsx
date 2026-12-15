@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, Stethoscope, Trash2, X } from 'lucide-react';
-import { OPDVisit, PatientRecord } from '../../types';
-import { defaultDoctors, loadDoctors, saveDoctors } from '../../data/doctors';
+import { Plus, Stethoscope, X } from 'lucide-react';
+import { DoctorProfile, OPDVisit, PatientRecord } from '../../types';
 import {
   findPatientById,
   findPatientByPhone,
@@ -15,6 +14,7 @@ interface AddOPDModalProps {
   onClose: () => void;
   onSaveOPD: (visit: OPDVisit) => void;
   patients?: PatientRecord[];
+  doctors: DoctorProfile[];
   onQuickAddPatient?: (patient: PatientRecord) => void;
 }
 
@@ -23,19 +23,15 @@ export const AddOPDModal: React.FC<AddOPDModalProps> = ({
   onClose,
   onSaveOPD,
   patients = [],
+  doctors,
   onQuickAddPatient,
 }) => {
   const [patientId, setPatientId] = useState(() => getNextSequentialPatientId(patients));
   const [name, setName] = useState('');
   const [ageSex, setAgeSex] = useState('');
   const [phone, setPhone] = useState('');
-  const [doctorList, setDoctorList] = useState<string[]>(() => loadDoctors());
-  const [isManagingDoctors, setIsManagingDoctors] = useState(false);
-  const [newDocInput, setNewDocInput] = useState('');
-  const [docSelect, setDocSelect] = useState<string>(() => {
-    const list = loadDoctors();
-    return list.length > 0 ? list[0] : 'CUSTOM';
-  });
+  const doctorList = doctors.map(doctor => doctor.name);
+  const [docSelect, setDocSelect] = useState<string>(() => doctorList[0] || 'CUSTOM');
   const [customDoc, setCustomDoc] = useState('');
   const [vdate, setVdate] = useState(() => new Date().toISOString().slice(0, 10));
   const [rvdate, setRvdate] = useState(() => {
@@ -65,13 +61,15 @@ export const AddOPDModal: React.FC<AddOPDModalProps> = ({
     autoFilledIdRef.current = guess;
   };
 
-  // Sync next sequential patient ID and fresh doctor list whenever the modal opens
+  // Sync the next sequential patient ID whenever the modal opens.
   useEffect(() => {
     if (isOpen) {
-      const freshDocs = loadDoctors();
-      setDoctorList(freshDocs);
-      if (!docSelect || (!freshDocs.includes(docSelect) && docSelect !== 'CUSTOM')) {
-        setDocSelect(freshDocs.length > 0 ? freshDocs[0] : 'CUSTOM');
+      if (
+        !docSelect ||
+        (docSelect === 'CUSTOM' && !customDoc.trim()) ||
+        (docSelect !== 'CUSTOM' && !doctorList.includes(docSelect))
+      ) {
+        setDocSelect(doctorList[0] || 'CUSTOM');
       }
       if (!phone.trim() && !matchedPatient) {
         refreshLocalIdGuess();
@@ -81,28 +79,6 @@ export const AddOPDModal: React.FC<AddOPDModalProps> = ({
   }, [isOpen]);
 
   if (!isOpen) return null;
-
-  const handleDeleteDoctor = (docToRemove: string) => {
-    const updated = doctorList.filter(d => d !== docToRemove);
-    setDoctorList(updated);
-    saveDoctors(updated);
-    if (docSelect === docToRemove) {
-      setDocSelect(updated.length > 0 ? updated[0] : 'CUSTOM');
-    }
-  };
-
-  const handleAddDoctor = (docNameToAdd?: string) => {
-    const target = (docNameToAdd || newDocInput).trim();
-    if (!target) return;
-    if (!doctorList.includes(target)) {
-      const updated = [...doctorList, target];
-      setDoctorList(updated);
-      saveDoctors(updated);
-      setDocSelect(target);
-      setNewDocInput('');
-      setCustomDoc('');
-    }
-  };
 
   // Auto-fetch patient info when mobile number changes
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -238,7 +214,6 @@ export const AddOPDModal: React.FC<AddOPDModalProps> = ({
     setName('');
     setPhone('');
     setCustomDoc('');
-    setIsManagingDoctors(false);
     setMatchedPatient(null);
     refreshLocalIdGuess();
   };
@@ -324,180 +299,34 @@ export const AddOPDModal: React.FC<AddOPDModalProps> = ({
             </div>
           </div>
 
-          {/* Row 3: Assigned Doctor with Custom Doctor Support & Remove/Delete Management */}
+          {/* Row 3: Shared doctor profile or one-off custom name */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <label className="font-medium text-text-muted block">
-                Assigned Doctor *
-              </label>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setIsManagingDoctors(prev => !prev)}
-                  className={`text-[11px] px-2 py-1 rounded-lg border transition cursor-pointer font-medium flex items-center gap-1 ${
-                    isManagingDoctors
-                      ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/40 shadow-sm'
-                      : 'bg-surface text-text-muted hover:text-text border-border hover:border-text-muted'
-                  }`}
-                  title="Remove or add doctors in preset list"
-                >
-                  <Trash2 className="w-3 h-3 text-rose-600 dark:text-rose-400" />
-                  <span>{isManagingDoctors ? 'Close Manager' : 'Manage / Remove'}</span>
-                </button>
-
-                {docSelect === 'CUSTOM' ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (doctorList.length > 0) {
-                        setDocSelect(doctorList[0]);
-                        setCustomDoc('');
-                      }
-                    }}
-                    className="text-[11px] text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 transition cursor-pointer font-medium"
-                  >
-                    ← List
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDocSelect('CUSTOM');
-                      setCustomDoc('');
-                    }}
-                    className="text-[11px] text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 transition cursor-pointer font-medium flex items-center gap-1"
-                  >
-                    <span>+ Custom</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Doctor Management Drawer / Card */}
-            {isManagingDoctors && (
-              <div className="p-3 bg-bg rounded-2xl border border-rose-500/30 space-y-2.5 shadow-xl animate-in fade-in zoom-in-95">
-                <div className="flex items-center justify-between text-[11px] text-text-muted font-semibold border-b border-border pb-1.5">
-                  <span className="flex items-center gap-1.5 text-rose-600 dark:text-rose-300">
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Click Remove to Delete:</span>
-                  </span>
-                  <span className="text-[10px] text-text-muted font-normal">
-                    {doctorList.length} Doctors
-                  </span>
-                </div>
-
-                {doctorList.length === 0 ? (
-                  <div className="p-3 text-center text-text-muted bg-surface rounded-xl text-[11px]">
-                    No doctors saved yet. Add a new doctor below.
-                  </div>
-                ) : (
-                  <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
-                    {doctorList.map((docItem, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center justify-between p-2 rounded-xl bg-surface border border-border hover:border-text-muted transition"
-                      >
-                        <span className="font-medium text-text text-[11px] truncate flex-1 pr-2">
-                          {docItem}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteDoctor(docItem)}
-                          className="px-2 py-1 bg-rose-500/20 hover:bg-rose-600 border border-rose-500/40 hover:border-rose-600 text-rose-700 dark:text-rose-300 hover:text-white rounded-lg transition text-[11px] font-medium flex items-center gap-1 cursor-pointer"
-                          title={`Delete ${docItem} from list`}
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>Remove</span>
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Add new doctor input inside manager */}
-                <div className="flex gap-1.5 pt-1.5 border-t border-border">
-                  <input
-                    type="text"
-                    value={newDocInput}
-                    onChange={e => setNewDocInput(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddDoctor();
-                      }
-                    }}
-                    placeholder="Type doctor name & degree (e.g. Dr. A. K. Roy, MD)..."
-                    className="flex-1 p-2 bg-surface border border-border rounded-xl text-text placeholder:text-text-muted text-[11px] outline-none focus:border-sky-400"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleAddDoctor()}
-                    disabled={!newDocInput.trim()}
-                    className="px-3 py-2 bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white rounded-xl font-medium text-[11px] transition cursor-pointer flex items-center gap-1"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>+ Add</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-2">
-              <select
-                value={docSelect}
-                onChange={e => {
-                  setDocSelect(e.target.value);
-                  if (e.target.value !== 'CUSTOM') {
-                    setCustomDoc('');
-                  }
-                }}
-                className="w-full p-2.5 bg-surface border border-border rounded-xl text-text outline-none focus:border-primary font-medium cursor-pointer"
-              >
-                {doctorList.map((d, idx) => (
-                  <option key={idx} value={d} className="bg-surface text-text">
-                    {d}
-                  </option>
-                ))}
-                {doctorList.length === 0 && (
-                  <option disabled value="">
-                    (No doctors yet — type a custom doctor below)
-                  </option>
-                )}
-                <option value="CUSTOM" className="bg-surface text-text">
-                  + Type Custom Doctor
+            <label className="font-medium text-text-muted block">Assigned Doctor *</label>
+            <select
+              value={docSelect}
+              onChange={e => {
+                setDocSelect(e.target.value);
+                if (e.target.value !== 'CUSTOM') setCustomDoc('');
+              }}
+              className="w-full p-2.5 bg-surface border border-border rounded-xl text-text outline-none focus:border-primary font-medium cursor-pointer"
+            >
+              {doctors.map(doctor => (
+                <option key={doctor.id} value={doctor.name}>
+                  {[doctor.name, doctor.qualification].filter(Boolean).join(' · ')}
                 </option>
-              </select>
-
-              {docSelect === 'CUSTOM' && (
-                <div className="space-y-1.5">
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={customDoc}
-                      onChange={e => setCustomDoc(e.target.value)}
-                      placeholder="Enter doctor's full name & degree (e.g. Dr. A. K. Roy, MBBS, MD)"
-                      className="flex-1 p-2.5 bg-sky-500/10 border border-sky-500/30 rounded-xl text-text placeholder:text-text-muted outline-none focus:border-sky-400 font-medium"
-                      required
-                      autoFocus
-                    />
-                    {customDoc.trim() && (
-                      <button
-                        type="button"
-                        onClick={() => handleAddDoctor(customDoc.trim())}
-                        className="px-3 py-2 bg-emerald-600/30 hover:bg-emerald-600 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:text-white rounded-xl text-[11px] font-medium transition cursor-pointer whitespace-nowrap flex items-center gap-1"
-                        title="Save this doctor permanently to list"
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>Save to List</span>
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-[10px] text-sky-700/80 dark:text-sky-300/80 pl-1">
-                    ✓ This custom doctor's name will be saved to the OPD register, prescriptions, and SMS reminders.
-                  </p>
-                </div>
-              )}
-            </div>
+              ))}
+              <option value="CUSTOM">+ Type Custom Doctor</option>
+            </select>
+            {docSelect === 'CUSTOM' && (
+              <input
+                type="text"
+                value={customDoc}
+                onChange={e => setCustomDoc(e.target.value)}
+                placeholder="Enter doctor's name"
+                className="w-full p-2.5 bg-sky-500/10 border border-sky-500/30 rounded-xl text-text placeholder:text-text-muted outline-none focus:border-sky-400 font-medium"
+                required
+              />
+            )}
           </div>
 
           {/* Row 4: Consultation Dates */}

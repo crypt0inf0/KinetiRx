@@ -9,9 +9,8 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { PatientRecord } from '../../types';
+import { DoctorProfile, PatientRecord } from '../../types';
 import { getTodayISODate } from '../../utils/dateUtils';
-import { loadDoctors } from '../../data/doctors';
 import { getNextSequentialPatientId, reserveNextPatientId, stripPatientIdPrefix } from '../../utils/patientUtils';
 
 interface AddPatientModalProps {
@@ -19,6 +18,7 @@ interface AddPatientModalProps {
   onClose: () => void;
   onSavePatient: (patient: PatientRecord) => void;
   existingPatients: PatientRecord[];
+  doctors: DoctorProfile[];
 }
 
 export const AddPatientModal: React.FC<AddPatientModalProps> = ({
@@ -26,9 +26,8 @@ export const AddPatientModal: React.FC<AddPatientModalProps> = ({
   onClose,
   onSavePatient,
   existingPatients,
+  doctors,
 }) => {
-  const doctorList = loadDoctors();
-
   // Local-only fallback used for the instant initial suggestion and if the
   // server reservation below fails (e.g. offline) — never the value actually
   // submitted once a server-reserved ID has landed. Shared with every other
@@ -241,16 +240,16 @@ export const AddPatientModal: React.FC<AddPatientModalProps> = ({
             <label className="font-semibold text-text-muted block mb-1">
               Assigned / Consulting Doctor
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <select
                 value={docSelect}
                 onChange={e => setDocSelect(e.target.value)}
                 className="w-full p-2.5 bg-surface border border-border rounded-xl text-text outline-none focus:border-primary"
               >
                 <option value="Self Prescribed / OTC">Self Prescribed / OTC</option>
-                {doctorList.map((d, idx) => (
-                  <option key={idx} value={d}>
-                    {d}
+                {doctors.map(doctor => (
+                  <option key={doctor.id} value={doctor.name}>
+                    {[doctor.name, doctor.qualification].filter(Boolean).join(' · ')}
                   </option>
                 ))}
                 <option value="CUSTOM">-- Type Custom Doctor --</option>

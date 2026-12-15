@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Save, X } from 'lucide-react';
-import { PatientRecord } from '../../types';
-import { loadDoctors } from '../../data/doctors';
+import { DoctorProfile, PatientRecord } from '../../types';
 
 interface EditPatientModalProps {
   isOpen: boolean;
   onClose: () => void;
   patient: PatientRecord | null;
   onUpdatePatient: (patient: PatientRecord) => void;
+  doctors: DoctorProfile[];
 }
 
 export const EditPatientModal: React.FC<EditPatientModalProps> = ({
@@ -15,6 +15,7 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
   onClose,
   patient,
   onUpdatePatient,
+  doctors,
 }) => {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -25,7 +26,7 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
   const [customDoc, setCustomDoc] = useState('');
   const [reason, setReason] = useState('');
 
-  const knownDoctors = ['Self Prescribed / OTC', ...loadDoctors()];
+  const knownDoctors = ['Self Prescribed / OTC', ...doctors.map(doctor => doctor.name)];
 
   useEffect(() => {
     if (patient) {
@@ -148,15 +149,16 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
 
           <div>
             <label className="font-semibold text-text-muted block mb-1">Assigned / Consulting Doctor</label>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <select
                 value={docSelect}
                 onChange={e => setDocSelect(e.target.value)}
                 className="w-full p-2.5 bg-surface border border-border rounded-xl text-text outline-none focus:border-primary"
               >
-                {knownDoctors.map(d => (
-                  <option key={d} value={d}>
-                    {d}
+                <option value="Self Prescribed / OTC">Self Prescribed / OTC</option>
+                {doctors.map(doctor => (
+                  <option key={doctor.id} value={doctor.name}>
+                    {[doctor.name, doctor.qualification].filter(Boolean).join(' · ')}
                   </option>
                 ))}
                 <option value="CUSTOM">-- Type Custom Doctor --</option>

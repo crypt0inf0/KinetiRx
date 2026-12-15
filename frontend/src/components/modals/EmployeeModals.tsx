@@ -13,6 +13,7 @@ const allAvailableModules: { id: TabType; label: string }[] = [
   { id: 'inward-ocr', label: 'OCR Invoice Auto-Scan' },
   { id: 'opd', label: 'OPD & Patient Re-visits' },
   { id: 'patients', label: 'Patient Master Database' },
+  { id: 'doctors', label: 'Doctor Profiles' },
   { id: 'expenses', label: 'Daily Expenditures' },
   { id: 'business-dev', label: 'Doctor Campaign & Tasks' },
   { id: 'employee-mgmt', label: 'Employee Access Control' },

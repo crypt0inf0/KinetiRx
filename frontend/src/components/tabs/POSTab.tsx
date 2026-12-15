@@ -28,6 +28,7 @@ import {
 import {
   CartItem,
   DailyRegister,
+  DoctorProfile,
   InvoiceConfig,
   InvoicePrintData,
   LabTest,
@@ -36,14 +37,19 @@ import {
   SalesRecord,
 } from '../../types';
 import { initialLabTests } from '../../data/initialData';
-import { loadDoctors } from '../../data/doctors';
 import { formatWhatsAppPhone } from '../../utils/exportCsv';
 import { getTodayISODate } from '../../utils/dateUtils';
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { CameraScannerModal } from '../modals/CameraScannerModal';
 import { BarcodeModal } from '../modals/BarcodeModal';
 import { getCurrencySymbol } from '../../utils/currency';
-import { formatPatientId, getNextSequentialPatientId, reserveNextPatientId, stripPatientIdPrefix } from '../../utils/patientUtils';
+import {
+  cleanPhoneNumber,
+  formatPatientId,
+  getNextSequentialPatientId,
+  reserveNextPatientId,
+  stripPatientIdPrefix,
+} from '../../utils/patientUtils';
 
 export interface POSTabProps {
   medicines: Medicine[];
@@ -60,6 +66,7 @@ export interface POSTabProps {
   setPatientsDue?: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
   patients?: PatientRecord[];
   setPatients?: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
+  doctors: DoctorProfile[];
   onPrintInvoice: (data: InvoicePrintData) => void;
   onOpenAIFinder?: (prefillQuery?: string) => void;
   onOpenAIFinderWithQuery?: (prefillQuery?: string) => void;
@@ -81,6 +88,7 @@ export const POSTab: React.FC<POSTabProps> = ({
   setPatientsDue,
   patients = [],
   setPatients,
+  doctors,
   onPrintInvoice,
   onOpenAIFinder,
   onOpenAIFinderWithQuery,
@@ -93,16 +101,14 @@ export const POSTab: React.FC<POSTabProps> = ({
   // Patient Form States
   const [phone, setPhone] = useState('');
   const [patientId, setPatientId] = useState(() => getNextSequentialPatientId([...patients, ...patientsDue]));
+  const [isPhoneDropdownOpen, setIsPhoneDropdownOpen] = useState(false);
+  const [isPatientIdDropdownOpen, setIsPatientIdDropdownOpen] = useState(false);
   const [patientName, setPatientName] = useState('');
   const [age, setAge] = useState('');
   const [gender, setGender] = useState('Male');
   const [address, setAddress] = useState('');
   const [docSelect, setDocSelect] = useState('Self Prescribed / OTC');
   const [customDoc, setCustomDoc] = useState('');
-  // Read fresh every render (cheap sync localStorage read) so doctors added
-  // or removed from the OPD modal's manager show up here immediately.
-  const doctorList = loadDoctors();
-
   // POS Filter States
   const [billingMode, setBillingMode] = useState<'med' | 'lab'>('med');
   const [searchQuery, setSearchQuery] = useState('');
@@ -124,6 +130,20 @@ export const POSTab: React.FC<POSTabProps> = ({
   // a literal "P/" prefix, so it could suggest a number lower than one
   // already issued by the OPD modal (which never used that prefix).
   const allKnownPatients = [...patients, ...patientsDue];
+  const uniquePatients = new Map<string, PatientRecord>();
+  allKnownPatients.forEach(patient => {
+    const id = stripPatientIdPrefix(patient.id).toLowerCase();
+    if (id && !uniquePatients.has(id)) uniquePatients.set(id, patient);
+  });
+  const registeredPatients = Array.from(uniquePatients.values());
+  const phoneQuery = cleanPhoneNumber(phone);
+  const phoneMatches = phoneQuery.length >= 3
+    ? registeredPatients.filter(patient => cleanPhoneNumber(patient.phone).startsWith(phoneQuery))
+    : [];
+  const patientIdQuery = stripPatientIdPrefix(patientId).toLowerCase();
+  const patientIdMatches = patientIdQuery
+    ? registeredPatients.filter(patient => stripPatientIdPrefix(patient.id).toLowerCase().startsWith(patientIdQuery))
+    : [];
 
   // Tracks the last value we auto-filled, so we can tell whether the field
   // still holds our own guess (vs. one matched from an existing patient, or
@@ -152,25 +172,28 @@ export const POSTab: React.FC<POSTabProps> = ({
     return reserveNextPatientId(allKnownPatients);
   };
 
+  const populatePatientDetails = (matched: PatientRecord, updatePhone = true) => {
+    setPatientId(matched.id || getNextSequentialPatientId(allKnownPatients));
+    setPatientName(matched.name || '');
+    if (updatePhone && matched.phone) setPhone(matched.phone);
+    if (matched.addr || matched.address) setAddress(matched.addr || matched.address || '');
+    if (matched.age) setAge(String(matched.age));
+    if (matched.gender) setGender(matched.gender);
+    if (matched.doc || matched.doctor) setDocSelect(matched.doc || matched.doctor || 'Self Prescribed / OTC');
+    setIsPhoneDropdownOpen(false);
+    setIsPatientIdDropdownOpen(false);
+  };
+
   // Auto match patient by phone
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setPhone(val);
-    const cleaned = val.replace(/[^0-9]/g, '');
+    setIsPhoneDropdownOpen(true);
+    const cleaned = cleanPhoneNumber(val);
 
     if (cleaned.length >= 7) {
-      const matched =
-        patientsDue.find(p => p.phone && p.phone.replace(/[^0-9]/g, '') === cleaned) ||
-        patients.find(p => p.phone && p.phone.replace(/[^0-9]/g, '') === cleaned);
-
-      if (matched) {
-        setPatientId(matched.id || getNextSequentialPatientId(allKnownPatients));
-        setPatientName(matched.name || '');
-        if (matched.addr || matched.address) setAddress(matched.addr || matched.address || '');
-        if (matched.age) setAge(String(matched.age));
-        if (matched.gender) setGender(matched.gender);
-        if (matched.doc || matched.doctor) setDocSelect(matched.doc || matched.doctor || 'Self Prescribed / OTC');
-      }
+      const matched = registeredPatients.find(patient => cleanPhoneNumber(patient.phone) === cleaned);
+      if (matched) populatePatientDetails(matched, false);
     }
   };
 
@@ -178,21 +201,12 @@ export const POSTab: React.FC<POSTabProps> = ({
   const handlePatientIdChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setPatientId(val);
+    setIsPatientIdDropdownOpen(true);
 
     if (val.trim().length >= 1) {
       const target = stripPatientIdPrefix(val).toLowerCase();
-      const matched =
-        patientsDue.find(p => stripPatientIdPrefix(p.id).toLowerCase() === target) ||
-        patients.find(p => stripPatientIdPrefix(p.id).toLowerCase() === target);
-
-      if (matched) {
-        setPatientName(matched.name || '');
-        if (matched.phone) setPhone(matched.phone);
-        if (matched.addr || matched.address) setAddress(matched.addr || matched.address || '');
-        if (matched.age) setAge(String(matched.age));
-        if (matched.gender) setGender(matched.gender);
-        if (matched.doc || matched.doctor) setDocSelect(matched.doc || matched.doctor || 'Self Prescribed / OTC');
-      }
+      const matched = registeredPatients.find(patient => stripPatientIdPrefix(patient.id).toLowerCase() === target);
+      if (matched) populatePatientDetails(matched);
     }
   };
 
@@ -416,6 +430,12 @@ export const POSTab: React.FC<POSTabProps> = ({
       autoFilledPatientIdRef.current = confirmedPatientId;
     }
     const patientIdForBill = confirmedPatientId;
+    // New patient profiles are saved asynchronously later in checkout.
+    // Only attach a sales FK when the patient already exists in the master
+    // patient list; sales_history.patient_id is nullable for walk-in sales.
+    const salePatientId = patients.find(
+      patient => stripPatientIdPrefix(patient.id).toLowerCase() === patientIdForBill.toLowerCase()
+    )?.id;
 
     const finalDocName = docSelect === 'CUSTOM' ? customDoc.trim() || 'Other Doctor' : docSelect;
     const finalPayMode = payMode === 'CUSTOM' ? customPayMode.trim() || 'Other' : payMode;
@@ -498,7 +518,7 @@ export const POSTab: React.FC<POSTabProps> = ({
         name: cart.map(c => `${c.name} (${c.qty})`).join(', '),
         cust: patientName.trim() || 'Counter Customer',
         patient: patientName.trim() || 'Counter Customer',
-        patientId: patientIdForBill || '1',
+        patientId: salePatientId,
         phone: phone.trim() || 'N/A',
         items: cart.map(c => `${c.name} (x${c.qty})`).join(', '),
         qty: `${cart.reduce((s, c) => s + Math.abs(c.qty), 0)} Items`,
@@ -757,7 +777,15 @@ export const POSTab: React.FC<POSTabProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-            <div className="lg:col-span-2">
+            <div
+              className="lg:col-span-2 relative"
+              onBlur={e => {
+                const nextTarget = e.relatedTarget;
+                if (!(nextTarget instanceof Node) || !e.currentTarget.contains(nextTarget)) {
+                  setIsPhoneDropdownOpen(false);
+                }
+              }}
+            >
               <label className="font-medium text-text-muted block mb-1 text-xs">
                 1. Mobile Number
               </label>
@@ -766,12 +794,49 @@ export const POSTab: React.FC<POSTabProps> = ({
                 id="pos-phone"
                 value={phone}
                 onChange={handlePhoneChange}
+                onFocus={() => setIsPhoneDropdownOpen(true)}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={isPhoneDropdownOpen && phoneMatches.length > 0}
+                aria-controls="pos-phone-matches"
                 placeholder="10-digit mobile..."
                 className="w-full p-2.5 bg-surface border border-border rounded-xl font-mono font-bold text-text placeholder:text-text-muted focus:bg-bg focus:border-primary focus:outline-hidden backdrop-blur-md"
               />
+              {isPhoneDropdownOpen && phoneMatches.length > 0 && (
+                <div
+                  id="pos-phone-matches"
+                  role="listbox"
+                  aria-label="Matching patient mobile numbers"
+                  className="absolute top-full left-0 right-0 mt-1 bg-surface border border-border rounded-xl shadow-2xl max-h-56 overflow-y-auto z-50 divide-y divide-border"
+                >
+                  {phoneMatches.map(patient => (
+                    <button
+                      key={patient.id}
+                      type="button"
+                      role="option"
+                      aria-label={`${patient.phone}, ${patient.name}, ${formatPatientId(patient.id)}`}
+                      onClick={() => populatePatientDetails(patient)}
+                      className="w-full p-2.5 text-left hover:bg-primary/20 focus:bg-primary/20 focus:outline-none transition"
+                    >
+                      <span className="block font-mono font-bold text-text">{patient.phone}</span>
+                      <span className="block text-[10px] text-text-muted">
+                        {patient.name} &bull; {formatPatientId(patient.id)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div>
+            <div
+              className="relative"
+              onBlur={e => {
+                const nextTarget = e.relatedTarget;
+                if (!(nextTarget instanceof Node) || !e.currentTarget.contains(nextTarget)) {
+                  setIsPatientIdDropdownOpen(false);
+                }
+              }}
+            >
               <label className="font-medium text-text-muted block mb-1 text-xs">
                 2. Patient ID
               </label>
@@ -784,11 +849,40 @@ export const POSTab: React.FC<POSTabProps> = ({
                   id="pos-pid"
                   value={stripPatientIdPrefix(patientId)}
                   onChange={handlePatientIdChange}
+                  onFocus={() => setIsPatientIdDropdownOpen(true)}
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={isPatientIdDropdownOpen && patientIdMatches.length > 0}
+                  aria-controls="pos-patient-id-matches"
                   placeholder="101"
                   className="w-full p-2.5 pl-0 bg-transparent font-mono font-bold text-primary placeholder:text-text-muted outline-none"
                   title="Type registered Patient ID to auto-populate details"
                 />
               </div>
+              {isPatientIdDropdownOpen && patientIdMatches.length > 0 && (
+                <div
+                  id="pos-patient-id-matches"
+                  role="listbox"
+                  aria-label="Matching patients"
+                  className="absolute top-full left-0 right-0 mt-1 bg-surface border border-border rounded-xl shadow-2xl max-h-56 overflow-y-auto z-50 divide-y divide-border"
+                >
+                  {patientIdMatches.map(patient => (
+                    <button
+                      key={patient.id}
+                      type="button"
+                      role="option"
+                      aria-label={`${formatPatientId(patient.id)}, ${patient.name}, ${patient.phone}`}
+                      onClick={() => populatePatientDetails(patient)}
+                      className="w-full p-2.5 text-left hover:bg-primary/20 focus:bg-primary/20 focus:outline-none transition"
+                    >
+                      <span className="block font-mono font-bold text-primary">{formatPatientId(patient.id)}</span>
+                      <span className="block text-[10px] text-text-muted">
+                        {patient.name} &bull; {patient.phone}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="lg:col-span-2">
@@ -849,7 +943,7 @@ export const POSTab: React.FC<POSTabProps> = ({
               <label className="font-medium text-text-muted block mb-1 text-xs">
                 Doctor Reference
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <select
                   id="pos-doc"
                   value={docSelect}
@@ -857,9 +951,9 @@ export const POSTab: React.FC<POSTabProps> = ({
                   className="w-full p-2.5 bg-surface border border-border rounded-xl text-text outline-none focus:border-primary backdrop-blur-md"
                 >
                   <option value="Self Prescribed / OTC">Self Prescribed / OTC</option>
-                  {doctorList.map((d, idx) => (
-                    <option key={idx} value={d}>
-                      {d}
+                  {doctors.map(doctor => (
+                    <option key={doctor.id} value={doctor.name}>
+                      {[doctor.name, doctor.qualification].filter(Boolean).join(' · ')}
                     </option>
                   ))}
                   <option value="CUSTOM">-- Type Custom Doctor Name --</option>

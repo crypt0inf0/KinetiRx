@@ -18,7 +18,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { InvoiceConfig, PatientRecord } from '../../types';
+import { DoctorProfile, InvoiceConfig, PatientRecord } from '../../types';
 import { exportToCSV, formatWhatsAppPhone } from '../../utils/exportCsv';
 import { getCurrencySymbol } from '../../utils/currency';
 import { AddPatientModal } from '../modals/AddPatientModal';
@@ -30,6 +30,7 @@ interface PatientsTabProps {
   invoiceConfig?: InvoiceConfig;
   patients: PatientRecord[];
   setPatients?: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
+  doctors: DoctorProfile[];
   onViewPatientProfile: (p: PatientRecord) => void;
   shopName: string;
   waGroupLink: string;
@@ -39,6 +40,7 @@ export const PatientsTab: React.FC<PatientsTabProps> = ({
   invoiceConfig,
   patients,
   setPatients,
+  doctors,
   onViewPatientProfile,
   shopName,
   waGroupLink,
@@ -324,6 +326,7 @@ export const PatientsTab: React.FC<PatientsTabProps> = ({
         isOpen={isAddPatientOpen}
         onClose={() => setIsAddPatientOpen(false)}
         existingPatients={patients}
+        doctors={doctors}
         onSavePatient={newP => {
           if (setPatients) {
             setPatients(prev => [newP, ...prev]);
@@ -341,6 +344,7 @@ export const PatientsTab: React.FC<PatientsTabProps> = ({
             setPatients(prev => prev.map(p => (p.id === updated.id ? updated : p)));
           }
         }}
+        doctors={doctors}
       />
 
       {/* 5C. SCAN PATIENT ID MODAL (offline OCR) */}

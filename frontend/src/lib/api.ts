@@ -7,6 +7,7 @@
 import {
   DailyRegister,
   Distributor,
+  DoctorProfile,
   Employee,
   ExpenseRecord,
   InvoiceConfig,
@@ -215,6 +216,7 @@ function crud<T extends { id?: string }>(basePath: string): CrudClient<T> {
 export const medicinesApi = crud<Medicine>('/api/medicines');
 export const medicineGroupsApi = crud<MedicineGroup>('/api/medicine-groups');
 export const patientsApi = crud<PatientRecord>('/api/patients');
+export const doctorsApi = crud<DoctorProfile>('/api/doctors');
 
 // Atomically reserves the next sequential patient ID number from the
 // backend (patient_id_seq — see backend/migrations/0009_patient_id_sequence)

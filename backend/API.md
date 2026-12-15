@@ -204,6 +204,34 @@ Permission: `patients`.
 
 ---
 
+## Doctor Profiles — `/api/doctors`
+Permission: authenticated staff may read profiles for selectors throughout the app; create, update, and delete require `doctors` permission (or `admin` role).
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/doctors` | List shared doctor profiles |
+| GET | `/api/doctors/:id` | Get one profile |
+| POST | `/api/doctors` | Create profile |
+| PUT | `/api/doctors/:id` | Update profile |
+| DELETE | `/api/doctors/:id` | Delete profile |
+
+Profile names are unique without regard to case or surrounding whitespace.
+`name` is required; all other profile fields are optional strings.
+
+```json
+{
+  "id": "string (optional on create)",
+  "name": "Dr. Jane Doe",
+  "qualification": "MBBS, MD",
+  "specialty": "Cardiology",
+  "phone": "string",
+  "clinic": "Clinic or hospital",
+  "address": "string"
+}
+```
+
+---
+
 ## Due-Khata (patient credit ledger) — `/api/due-khata`
 Permission: `due-khata`.
 

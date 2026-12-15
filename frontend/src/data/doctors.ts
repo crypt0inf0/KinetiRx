@@ -1,28 +1,24 @@
-// Deliberately empty — a fresh install shouldn't show made-up staff names.
-// Doctors are added from the OPD modal's "+ Custom" / "Manage / Remove" flow.
-export const defaultDoctors: string[] = [];
-
 const LOCAL_STORAGE_KEY = 'kinetirx_doctor_list_v1';
 
-export function loadDoctors(): string[] {
+export function loadLegacyDoctorNames(): string[] {
   try {
     const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed)) {
-        return parsed;
+        return [...new Set(parsed.filter((name): name is string => typeof name === 'string').map(name => name.trim()).filter(Boolean))];
       }
     }
   } catch (err) {
-    console.error('Failed to load doctor list from localStorage:', err);
+    console.error('Failed to read legacy doctor names from localStorage:', err);
   }
-  return [...defaultDoctors];
+  return [];
 }
 
-export function saveDoctors(doctors: string[]): void {
+export function clearLegacyDoctorNames(): void {
   try {
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(doctors));
+    localStorage.removeItem(LOCAL_STORAGE_KEY);
   } catch (err) {
-    console.error('Failed to save doctor list to localStorage:', err);
+    console.error('Failed to clear migrated doctor names from localStorage:', err);
   }
 }

@@ -187,6 +187,35 @@ it.
 Requires Go 1.26+, Node.js, and a local Postgres instance (or run
 `docker compose -f deploy/docker-compose.yml up postgres` for just the DB).
 
+**Install and start PostgreSQL on Ubuntu/Debian:**
+```bash
+sudo apt update && sudo apt install -y postgresql
+sudo service postgresql start
+```
+Alternatively, on systems using systemd, start it with:
+```bash
+sudo systemctl start postgresql
+```
+Set a password for the `postgres` database user and create the application
+database. Enter the new password twice when prompted:
+```bash
+sudo runuser -u postgres -- psql
+```
+At the `psql` prompt, run:
+```sql
+\password postgres
+CREATE DATABASE kinetirx;
+```
+To exit `psql` prompt, run:
+```sql
+\q
+```
+Alternatively, create the database after exiting `psql` with:
+```bash
+psql -U postgres -h localhost -c "CREATE DATABASE kinetirx;"
+```
+Use either database-creation method, not both.
+
 **Backend:**
 ```bash
 cd backend

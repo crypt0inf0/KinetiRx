@@ -29,6 +29,7 @@ interface AddStockModalProps {
   distributors: Distributor[];
   setDistributors: React.Dispatch<React.SetStateAction<Distributor[]>>;
   medicineGroups: MedicineGroup[];
+  medicines: Medicine[];
   onSaveMedicine: (medicine: Medicine) => void;
 }
 
@@ -39,6 +40,7 @@ export const AddStockModal: React.FC<AddStockModalProps> = ({
   distributors,
   setDistributors,
   medicineGroups,
+  medicines,
   onSaveMedicine,
 }) => {
   const currencySymbol = getCurrencySymbol(invoiceConfig?.currency);
@@ -67,6 +69,22 @@ export const AddStockModal: React.FC<AddStockModalProps> = ({
   const [packType, setPackType] = useState<PackType>('Strip');
   const [tabsPerStrip, setTabsPerStrip] = useState('');
   const [expiry, setExpiry] = useState('');
+  const [isMedicineDropdownOpen, setIsMedicineDropdownOpen] = useState(false);
+
+  const medicineSearch = name.trim().toLowerCase();
+  const medicineSuggestionsByKey = new Map<string, Medicine>();
+  medicines.forEach(medicine => {
+    if (medicine.isLabTest || medicine.itemType === 'lab_test' || !medicine.name.trim()) return;
+    const key = [medicine.name, medicine.company, medicine.salt]
+      .map(value => value.trim().toLowerCase())
+      .join('\0');
+    if (!medicineSuggestionsByKey.has(key)) medicineSuggestionsByKey.set(key, medicine);
+  });
+  const medicineSuggestions = medicineSearch.length >= 2
+    ? Array.from(medicineSuggestionsByKey.values()).filter(medicine =>
+        medicine.name.toLowerCase().includes(medicineSearch)
+      )
+    : [];
 
   const unitsPerPack = parseInt(tabsPerStrip, 10) || 0;
   const mrpNum = parseFloat(mrp) || 0;
@@ -80,10 +98,16 @@ export const AddStockModal: React.FC<AddStockModalProps> = ({
       alert('Please enter medicine name');
       return;
     }
+    const expiryMatch = /^(0[1-9]|1[0-2])-(\d{4})$/.exec(expiry);
+    if (!expiryMatch) {
+      alert('Please enter expiry date as MM-YYYY (for example, 06-2027)');
+      return;
+    }
     if (!distSelect) {
       alert('Please select or type a distributor / supplier');
       return;
     }
+    const expiryValue = `${expiryMatch[2]}-${expiryMatch[1]}`;
 
     let finalDist = distSelect;
     if (distSelect === 'CUSTOM') {
@@ -123,7 +147,7 @@ export const AddStockModal: React.FC<AddStockModalProps> = ({
       gst: parseFloat(gst) || 0,
       disc: 4.0,
       tabsPerStrip: parseInt(tabsPerStrip, 10) || 10,
-      expiry: expiry || '2027-12',
+      expiry: expiryValue,
     };
 
     onSaveMedicine(newMed);
@@ -147,16 +171,61 @@ export const AddStockModal: React.FC<AddStockModalProps> = ({
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3.5">
-            <div>
+            <div
+              className="relative"
+              onBlur={e => {
+                const nextTarget = e.relatedTarget;
+                if (!(nextTarget instanceof Node) || !e.currentTarget.contains(nextTarget)) {
+                  setIsMedicineDropdownOpen(false);
+                }
+              }}
+            >
               <label className="font-medium text-text-muted block mb-1">Medicine Name</label>
               <input
                 type="text"
                 value={name}
-                onChange={e => setName(e.target.value)}
+                onChange={e => {
+                  setName(e.target.value);
+                  setIsMedicineDropdownOpen(true);
+                }}
+                onFocus={() => setIsMedicineDropdownOpen(true)}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={isMedicineDropdownOpen && medicineSuggestions.length > 0}
+                aria-controls="add-stock-medicine-matches"
                 placeholder="e.g. Paracetamol 650mg"
                 className="w-full p-2.5 bg-surface border border-border rounded-xl text-text placeholder:text-text-muted outline-none focus:border-primary focus:bg-bg"
                 required
               />
+              {isMedicineDropdownOpen && medicineSuggestions.length > 0 && (
+                <div
+                  id="add-stock-medicine-matches"
+                  role="listbox"
+                  aria-label="Matching medicines"
+                  className="absolute top-full left-0 right-0 mt-1 bg-surface border border-border rounded-xl shadow-2xl max-h-48 overflow-y-auto z-50 divide-y divide-border"
+                >
+                  {medicineSuggestions.map(medicine => (
+                    <button
+                      key={medicine.id}
+                      type="button"
+                      role="option"
+                      aria-label={`${medicine.name}, ${medicine.company}, ${medicine.salt}`}
+                      onClick={() => {
+                        setName(medicine.name);
+                        setCompany(medicine.company);
+                        setSalt(medicine.salt);
+                        setIsMedicineDropdownOpen(false);
+                      }}
+                      className="w-full p-2.5 text-left hover:bg-primary/20 focus:bg-primary/20 focus:outline-none transition"
+                    >
+                      <span className="block font-bold text-text">{medicine.name}</span>
+                      <span className="block text-[10px] text-text-muted">
+                        {medicine.company} &bull; {medicine.salt}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div>
@@ -387,11 +456,17 @@ export const AddStockModal: React.FC<AddStockModalProps> = ({
             </div>
 
             <div>
-              <label className="font-medium text-text-muted block mb-1">Expiry Date (YYYY-MM)</label>
+              <label className="font-medium text-text-muted block mb-1">Expiry Date (MM-YYYY)</label>
               <input
-                type="month"
+                type="text"
+                inputMode="numeric"
+                maxLength={7}
                 value={expiry}
-                onChange={e => setExpiry(e.target.value)}
+                onChange={e => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  setExpiry(digits.length > 2 ? `${digits.slice(0, 2)}-${digits.slice(2)}` : digits);
+                }}
+                placeholder="MM-YYYY"
                 className="w-full p-2.5 bg-surface border border-border rounded-xl font-mono text-text placeholder:text-text-muted outline-none focus:border-primary focus:bg-bg"
                 required
               />

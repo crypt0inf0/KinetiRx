@@ -75,6 +75,18 @@ func RegisterRoutes(r *gin.Engine, d *Deps) {
 			pat.DELETE("/:id", d.DeletePatient)
 		}
 
+		// Shared doctor profiles are readable by authenticated staff for use
+		// in POS/patient workflows; directory changes require doctors access.
+		authed.GET("/doctors", d.ListDoctors)
+		authed.GET("/doctors/:id", d.GetDoctor)
+		doctors := authed.Group("/doctors")
+		doctors.Use(middleware.RequirePermission(models.TabType("doctors")))
+		{
+			doctors.POST("", d.CreateDoctor)
+			doctors.PUT("/:id", d.UpdateDoctor)
+			doctors.DELETE("/:id", d.DeleteDoctor)
+		}
+
 		// Due-khata (patient credit ledger)
 		due := authed.Group("/due-khata")
 		due.Use(middleware.RequirePermission(models.TabType("due-khata")))

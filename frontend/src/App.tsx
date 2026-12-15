@@ -57,6 +57,7 @@ import {
 import {
   DailySalesTab,
 } from './components/tabs/DailySalesTab';
+import { DoctorsTab } from './components/tabs/DoctorsTab';
 import {
   DashboardTab,
 } from './components/tabs/DashboardTab';
@@ -98,6 +99,7 @@ import {
   CartItem,
   DailyRegister,
   Distributor,
+  DoctorProfile,
   Employee,
   ExpenseRecord,
   InvoiceConfig,
@@ -123,6 +125,7 @@ import {
   CrudClient,
   dailyRegisterApi,
   distributorsApi,
+  doctorsApi,
   dueKhataAsPatientRecordApi,
   employeesApi,
   expensesApi,
@@ -140,6 +143,7 @@ import {
 } from './lib/api';
 import { useSyncedList, useSyncedSingleton } from './hooks/useSyncedResource';
 import { useLiveSync } from './hooks/useLiveSync';
+import { clearLegacyDoctorNames, loadLegacyDoctorNames } from './data/doctors';
 
 // Sales history is an append-mostly audit trail on the real backend — there
 // is no PUT/DELETE endpoint for it by design (see backend/API.md). This
@@ -299,6 +303,7 @@ export function App() {
   const [medicines, setMedicines, setMedicinesRaw] = useSyncedList<Medicine>(medicinesApi, showError);
   const [medicineGroups, setMedicineGroups, setMedicineGroupsRaw] = useSyncedList<MedicineGroup>(medicineGroupsApi, showError);
   const [distributors, setDistributors, setDistributorsRaw] = useSyncedList<Distributor>(distributorsApi, showError);
+  const [doctors, setDoctors, setDoctorsRaw] = useSyncedList<DoctorProfile>(doctorsApi, showError);
   const [patients, setPatients, setPatientsRaw] = useSyncedList<PatientRecord>(patientsApi, showError);
   // NOTE: `patientsDue` is, at runtime, actually shaped like PatientRecord
   // (totalDue/lastDate/doc/reason) rather than the API's leaner PatientDue
@@ -365,11 +370,48 @@ export function App() {
         );
       }
     }
+    async function loadDoctorsAndMigrateLegacyNames() {
+      let loaded = await doctorsApi.list();
+      const canManageDoctors =
+        currentUser.role === 'admin' || currentUser.permissions.includes('doctors');
+      const legacyNames = canManageDoctors ? loadLegacyDoctorNames() : [];
+      let migrationFailed = false;
+
+      for (const name of legacyNames) {
+        if (loaded.some(doctor => doctor.name.trim().toLowerCase() === name.toLowerCase())) continue;
+        try {
+          const created = await doctorsApi.create({
+            id: '',
+            name,
+            qualification: '',
+            specialty: '',
+            phone: '',
+            clinic: '',
+            address: '',
+          });
+          loaded = [...loaded, created];
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 409) {
+            const refreshed = await doctorsApi.list();
+            if (refreshed.some(doctor => doctor.name.trim().toLowerCase() === name.toLowerCase())) {
+              loaded = refreshed;
+              continue;
+            }
+          }
+          migrationFailed = true;
+          showError(`Could not migrate saved doctor "${name}" to the shared directory.`, err);
+        }
+      }
+
+      if (legacyNames.length > 0 && !migrationFailed) clearLegacyDoctorNames();
+      return loaded;
+    }
 
     Promise.allSettled([
       safeList(medicinesApi.list, setMedicinesRaw, 'medicines'),
       safeList(medicineGroupsApi.list, setMedicineGroupsRaw, 'medicine groups'),
       safeList(distributorsApi.list, setDistributorsRaw, 'distributors'),
+      safeList(loadDoctorsAndMigrateLegacyNames, setDoctorsRaw, 'doctor profiles'),
       safeList(patientsApi.list, setPatientsRaw, 'patients'),
       safeList(dueKhataAsPatientRecordApi.list, setPatientsDueRaw, 'due khata'),
       safeList(() => salesApi.list(), setSalesHistoryRaw, 'sales history'),
@@ -401,6 +443,9 @@ export function App() {
       case 'medicines':
         medicinesApi.list().then(setMedicinesRaw).catch(() => {});
         break;
+      case 'doctors':
+        doctorsApi.list().then(setDoctorsRaw).catch(() => {});
+        break;
       case 'sales':
         salesApi.list().then(setSalesHistoryRaw).catch(() => {});
         break;
@@ -427,6 +472,7 @@ export function App() {
       setMedicinesRaw([]);
       setMedicineGroupsRaw([]);
       setDistributorsRaw([]);
+      setDoctorsRaw([]);
       setPatientsRaw([]);
       setPatientsDueRaw([]);
       setSalesHistoryRaw([]);
@@ -534,6 +580,7 @@ export function App() {
         opdVisits: opdVisits.length,
         neededMeds: neededMeds.length,
         campaigns: marketingCampaigns.length,
+        doctors: doctors.length,
       },
       payload: {
         medicines,
@@ -552,6 +599,7 @@ export function App() {
         employees,
         invoiceConfig,
         distributors,
+        doctors,
         adminPass: '',
       },
     };
@@ -571,6 +619,7 @@ export function App() {
     salesHistory?: SalesRecord[];
     expenses?: ExpenseRecord[];
     neededMeds?: NeededMedOrder[];
+    doctors?: DoctorProfile[];
     opdVisits?: OPDVisit[];
     marketingCampaigns?: MarketingCampaign[];
     worksheetTasks?: WorksheetTask[];
@@ -591,6 +640,7 @@ export function App() {
         p.marketingCampaigns ? bulkUpsert(marketingCampaignsApi, p.marketingCampaigns) : undefined,
         p.worksheetTasks ? bulkUpsert(worksheetTasksApi, p.worksheetTasks) : undefined,
         p.employees ? bulkUpsert(employeesApi, p.employees) : undefined,
+        p.doctors ? bulkUpsert(doctorsApi, p.doctors) : undefined,
       ]);
       if (p.invoiceConfig) await invoiceConfigApi.put(p.invoiceConfig);
       if (p.dailyRegister) await dailyRegisterApi.put(p.dailyRegister);
@@ -609,6 +659,7 @@ export function App() {
     if (p.marketingCampaigns) setMarketingCampaignsRaw(p.marketingCampaigns);
     if (p.worksheetTasks) setWorksheetTasksRaw(p.worksheetTasks);
     if (p.employees) setEmployeesRaw(p.employees);
+    if (p.doctors) setDoctorsRaw(p.doctors);
     if (p.dailyRegister) setDailyRegisterRaw(p.dailyRegister);
     if (p.invoiceConfig) setInvoiceConfigRaw(p.invoiceConfig);
     setCurrentTab('dashboard');
@@ -629,6 +680,7 @@ export function App() {
       marketingCampaigns: p.marketingCampaigns,
       worksheetTasks: p.worksheetTasks,
       employees: p.employees,
+      doctors: p.doctors,
       dailyRegister: p.dailyRegister as DailyRegister,
       invoiceConfig: p.invoiceConfig,
     });
@@ -637,7 +689,7 @@ export function App() {
   const handleRestoreFromFile = (fileContent: string): boolean => {
     try {
       const data = JSON.parse(fileContent);
-      if (data.medicines || data.salesHistory || data.invoiceConfig) {
+      if (data.medicines || data.salesHistory || data.invoiceConfig || data.doctors) {
         void applyRestorePayload({
           medicines: data.medicines,
           distributors: data.distributors,
@@ -650,6 +702,7 @@ export function App() {
           marketingCampaigns: data.marketingCampaigns,
           worksheetTasks: data.worksheetTasks,
           employees: data.employees,
+          doctors: data.doctors,
           dailyRegister: data.dailyRegister,
           invoiceConfig: data.invoiceConfig,
         });
@@ -697,6 +750,7 @@ export function App() {
         ...marketingCampaigns.map(c => marketingCampaignsApi.remove(c.id).catch(() => undefined)),
         ...worksheetTasks.map(t => worksheetTasksApi.remove(t.id).catch(() => undefined)),
         ...distributors.map(d => distributorsApi.remove(d.id).catch(() => undefined)),
+        ...doctors.map(doctor => doctorsApi.remove(doctor.id).catch(() => undefined)),
         ...employees.filter(e => e.id !== currentUser.id).map(e => employeesApi.remove(e.id).catch(() => undefined)),
       ]);
 
@@ -753,6 +807,7 @@ export function App() {
       setMarketingCampaignsRaw([]);
       setWorksheetTasksRaw([]);
       setDistributorsRaw([]);
+      setDoctorsRaw([]);
       setEmployeesRaw([updatedSelf]);
       setInvoiceConfigRaw(newInvoiceConfig);
       setDailyRegisterRaw(newRegister);
@@ -760,7 +815,7 @@ export function App() {
       setCurrentUser({ ...currentUser, name: updatedSelf.name });
       setCurrentTab('dashboard');
       alert(
-        'Factory reset complete. Medicines, patients, due khata, expenses, orders, visits, campaigns, tasks and distributors were deleted on the server. Sales history is kept as a permanent audit trail (the backend never allows deleting it) and was not touched.'
+        'Factory reset complete. Medicines, patients, doctor profiles, due khata, expenses, orders, visits, campaigns, tasks and distributors were deleted on the server. Sales history is kept as a permanent audit trail (the backend never allows deleting it) and was not touched.'
       );
     } catch (err) {
       showError(
@@ -953,6 +1008,7 @@ export function App() {
                 patientsDue={patientsDue}
                 setPatientsDue={setPatientsDue}
                 patients={patients}
+                doctors={doctors}
                 setPatients={setPatients}
                 onPrintInvoice={data => setInvoicePrintData(data)}
                 onOpenAIFinderWithQuery={q => {
@@ -1050,6 +1106,7 @@ export function App() {
                 invoiceConfig={invoiceConfig}
                 patients={patients}
                 setPatients={setPatients}
+                doctors={doctors}
                 onViewPatientProfile={p => {
                   setSelectedPatientForCV(p);
                   setUniversalModalType('patient_cv');
@@ -1057,6 +1114,10 @@ export function App() {
                 shopName={invoiceConfig.name}
                 waGroupLink={invoiceConfig.waGroup}
               />
+            )}
+
+            {currentTab === 'doctors' && (
+              <DoctorsTab doctors={doctors} setDoctors={setDoctors} />
             )}
 
             {/* 10. DAILY EXPENDITURES REGISTER */}
@@ -1136,6 +1197,7 @@ export function App() {
                 dailyRegister={dailyRegister}
                 expenses={expenses}
                 patients={patients}
+                doctors={doctors}
                 neededMeds={neededMeds}
                 opdVisits={opdVisits}
                 marketingCampaigns={marketingCampaigns}
@@ -1190,6 +1252,7 @@ export function App() {
         distributors={distributors}
         setDistributors={setDistributors}
         medicineGroups={medicineGroups}
+        medicines={medicines}
         onSaveMedicine={m =>
           setMedicines(prev => {
             // New stock of an item already on the shelf should top up that
@@ -1287,6 +1350,7 @@ export function App() {
         onClose={() => setAddOPDModalOpen(false)}
         onSaveOPD={visit => setOpdVisits(prev => [visit, ...prev])}
         patients={patients}
+        doctors={doctors}
         onQuickAddPatient={p => setPatients(prev => [p, ...prev])}
       />
 

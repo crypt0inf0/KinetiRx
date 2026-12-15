@@ -16,7 +16,7 @@ type TabType string
 var AllTabTypes = []TabType{
 	"dashboard", "daily-calc", "daily-sales", "pos", "due-khata",
 	"medicine-orders", "inventory", "inward", "inward-ocr", "opd",
-	"patients", "expenses", "business-dev", "employee-mgmt",
+	"patients", "doctors", "expenses", "business-dev", "employee-mgmt",
 	"invoice-settings", "system-reset",
 }
 
@@ -243,6 +243,19 @@ type MedicineGroup struct {
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// DoctorProfile is a shared directory entry used by POS and patient workflows.
+type DoctorProfile struct {
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	Qualification string    `json:"qualification"`
+	Specialty     string    `json:"specialty"`
+	Phone         string    `json:"phone"`
+	Clinic        string    `json:"clinic"`
+	Address       string    `json:"address"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 // Employee is a staff account. PasswordHash/PinHash are never serialized to JSON.
