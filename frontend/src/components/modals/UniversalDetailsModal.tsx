@@ -39,6 +39,7 @@ import {
 } from '../../types';
 import { getCurrencySymbol } from '../../utils/currency';
 import { formatPatientId, stripPatientIdPrefix } from '../../utils/patientUtils';
+import { formatExpiryMonthYear } from '../../utils/dateUtils';
 
 export type ModalType =
   | 'expiry'
@@ -287,7 +288,7 @@ export const UniversalDetailsModal: React.FC<UniversalDetailsModalProps> = ({
                     <th className="p-3">Distributor</th>
                     <th className="p-3">Batch / Rack</th>
                     <th className="p-3">Stock Units</th>
-                    <th className="p-3 font-bold text-rose-600 dark:text-rose-400">Expiry Date</th>
+                    <th className="p-3 font-bold text-rose-600 dark:text-rose-400">Expiry Date (MM-YYYY)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border text-text">
@@ -308,7 +309,7 @@ export const UniversalDetailsModal: React.FC<UniversalDetailsModalProps> = ({
                         </td>
                         <td className="p-3 font-bold font-mono text-text">{m.stock} Units</td>
                         <td className="p-3 font-mono font-bold text-rose-600 dark:text-rose-400 bg-rose-500/10">
-                          {m.expiry}
+                          {formatExpiryMonthYear(m.expiry)}
                         </td>
                       </tr>
                     ))

@@ -50,7 +50,12 @@ import {
 } from 'lucide-react';
 import { Distributor, ExpenseRecord, InvoiceConfig, Medicine } from '../../types';
 import { exportToCSV } from '../../utils/exportCsv';
-import { formatFullDateWithDay, getTodayISODate } from '../../utils/dateUtils';
+import {
+  formatExpiryMonthYear,
+  formatFullDateWithDay,
+  getTodayISODate,
+  normalizeExpiryToISO,
+} from '../../utils/dateUtils';
 import { ocrApi } from '../../lib/api';
 import { getCurrencySymbol } from '../../utils/currency';
 import { recognizeIdText } from '../../utils/patientIdOcr';
@@ -62,7 +67,7 @@ import { isPuterOcrEnabled, recognizeWithPuter, setPuterOcrEnabled } from '../..
 // of the bill, then pastes the AI's reply back into the textarea below. The
 // output format here is deliberately identical to parseInvoiceTextLocally's
 // labeled-line format (DISTRIBUTOR:/GSTIN:/Phone:/INV NO: headers, then
-// "Name, Qty: x, Rate: x, MRP: x, Batch: x, Exp: YYYY-MM, Pack: x" per item)
+// "Name, Qty: x, Rate: x, MRP: x, Batch: x, Exp: MM-YYYY, Pack: x" per item)
 // so the pasted reply parses straight through with no manual reformatting.
 const AI_EXTRACTION_PROMPT = `You are extracting data from a pharmacy purchase/supplier bill (photo or PDF) so it can be imported into inventory software.
 
@@ -77,7 +82,7 @@ INV NO: <invoice/bill number>
 Date: <invoice date, YYYY-MM-DD>
 
 Then list every medicine line item, one per line, numbered, in this exact format:
-1. <Medicine Name>, Qty: <quantity>, Rate: <purchase rate per unit>, MRP: <MRP>, Batch: <batch number>, Exp: <expiry as YYYY-MM>, Pack: <pack size e.g. 10*10>
+1. <Medicine Name>, Qty: <quantity>, Rate: <purchase rate per unit>, MRP: <MRP>, Batch: <batch number>, Exp: <expiry as MM-YYYY>, Pack: <pack size e.g. 10*10>
 
 Rules:
 - One line per medicine, nothing else on that line.
@@ -398,7 +403,7 @@ export const InwardOCRTab: React.FC<InwardOCRTabProps> = ({
               hsn: '300490',
               dmrp: 0,
               batch,
-              exp,
+              exp: normalizeExpiryToISO(exp) || exp,
               mrp,
               rate,
               disc: 0,
@@ -473,7 +478,8 @@ export const InwardOCRTab: React.FC<InwardOCRTabProps> = ({
           // bare dd/mm pattern and gets mistaken for the expiry date.
           const expDatePattern = /^(0?[1-9]|1[0-2])[/-]\d{2,4}$/;
           const expIdx = tokens.findIndex(tok => expDatePattern.test(tok));
-          const exp = expIdx >= 0 ? tokens[expIdx].replace(/-/g, '/') : '';
+          const expRaw = expIdx >= 0 ? tokens[expIdx].replace(/-/g, '/') : '';
+          const exp = normalizeExpiryToISO(expRaw) || expRaw;
 
           // HSN codes on these invoices are always a bare 6-digit integer
           // (e.g. "300490", "300660") — distinct in shape from every price
@@ -1056,11 +1062,17 @@ export const InwardOCRTab: React.FC<InwardOCRTabProps> = ({
   const handleSaveEditRow = () => {
     if (editingItemIdx === null || !editFormData || !scannedResult) return;
 
+    const expiry = normalizeExpiryToISO(editFormData.exp);
+    if (!expiry) {
+      alert('Please enter expiry date as MM-YYYY (for example, 06-2027)');
+      return;
+    }
+    const editedItem = { ...editFormData, exp: expiry };
     const oldItem = scannedResult.items[editingItemIdx];
-    const qtyDiff = Number(editFormData.qty || 0) - Number(oldItem.qty || 0);
+    const qtyDiff = Number(editedItem.qty || 0) - Number(oldItem.qty || 0);
 
     const updatedItems = [...scannedResult.items];
-    updatedItems[editingItemIdx] = editFormData;
+    updatedItems[editingItemIdx] = editedItem;
 
     // Recalculate total
     const newTotal = updatedItems.reduce((sum, it) => sum + Number(it.rate || 0) * Number(it.qty || 0), 0);
@@ -1090,14 +1102,14 @@ export const InwardOCRTab: React.FC<InwardOCRTabProps> = ({
         ) {
           return {
             ...m,
-            name: editFormData.name,
-            company: editFormData.company || m.company,
-            salt: editFormData.salt || m.salt,
-            rate: Number(editFormData.rate) || m.rate,
-            mrp: Number(editFormData.mrp) || m.mrp,
-            batch: editFormData.batch || m.batch,
-            expiry: editFormData.exp || m.expiry,
-            rack: editFormData.rack || m.rack,
+            name: editedItem.name,
+            company: editedItem.company || m.company,
+            salt: editedItem.salt || m.salt,
+            rate: Number(editedItem.rate) || m.rate,
+            mrp: Number(editedItem.mrp) || m.mrp,
+            batch: editedItem.batch || m.batch,
+            expiry: editedItem.exp,
+            rack: editedItem.rack || m.rack,
             stock: Math.max(0, Number((m.stock + qtyDiff).toFixed(1))),
           };
         }
@@ -1492,8 +1504,8 @@ export const InwardOCRTab: React.FC<InwardOCRTabProps> = ({
 DISTRIBUTOR: BLAIR REMEDIES PVT. LTD.
 GSTIN: 06AAGCB6632E1ZX, Phone: +91 9728712333, Ambala Cantt
 INV NO: A002223, Date: 2026-08-19
-1. ASHTER LOTION 60ML, Qty: 2, Rate: 32.0, MRP: 220, Batch: GED048A, Exp: 2028-04
-2. DOLO 650MG 15*T, Qty: 20, Rate: 21.5, MRP: 30, Batch: DL-9941, Exp: 2027-10`}
+1. ASHTER LOTION 60ML, Qty: 2, Rate: 32.0, MRP: 220, Batch: GED048A, Exp: 04-2028
+2. DOLO 650MG 15*T, Qty: 20, Rate: 21.5, MRP: 30, Batch: DL-9941, Exp: 10-2027`}
               className="w-full p-3 bg-surface border border-border rounded-2xl text-text font-mono text-xs outline-none focus:border-primary placeholder:text-text-muted backdrop-blur-md"
             />
             <div className="flex justify-end gap-2">
@@ -1785,7 +1797,7 @@ INV NO: A002223, Date: 2026-08-19
 
                         <td className="p-3 font-mono text-[11px]">
                           <span className="font-bold text-primary block">{item.batch}</span>
-                          <span className="text-text-muted block">Exp: {item.exp}</span>
+                          <span className="text-text-muted block">Exp: {formatExpiryMonthYear(item.exp)}</span>
                         </td>
 
                         <td className="p-3 font-mono text-text-muted text-[11px]">{item.hsn}</td>
@@ -1947,12 +1959,20 @@ INV NO: A002223, Date: 2026-08-19
               </div>
 
               <div>
-                <label className="font-semibold text-text-muted block mb-1">Expiry Date (YYYY-MM)</label>
+                <label className="font-semibold text-text-muted block mb-1">Expiry Date (MM-YYYY)</label>
                 <input
                   type="text"
-                  value={editFormData.exp}
-                  onChange={e => setEditFormData({ ...editFormData, exp: e.target.value })}
-                  placeholder="2028-06"
+                  inputMode="numeric"
+                  maxLength={7}
+                  value={formatExpiryMonthYear(editFormData.exp)}
+                  onChange={e => {
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                    setEditFormData({
+                      ...editFormData,
+                      exp: digits.length > 2 ? `${digits.slice(0, 2)}-${digits.slice(2)}` : digits,
+                    });
+                  }}
+                  placeholder="MM-YYYY"
                   className="w-full p-2.5 bg-surface border border-border rounded-xl text-text font-mono outline-none focus:border-primary"
                 />
               </div>

@@ -21,6 +21,7 @@ import {
 import { InvoiceConfig, Medicine } from '../../types';
 import { exportToCSV } from '../../utils/exportCsv';
 import { getCurrencySymbol } from '../../utils/currency';
+import { formatExpiryMonthYear } from '../../utils/dateUtils';
 import { BarcodeModal } from '../modals/BarcodeModal';
 import { ImportStockModal } from '../modals/ImportStockModal';
 import { EditStockModal } from '../modals/EditStockModal';
@@ -132,7 +133,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
         'Selling MRP / Fee (INR)',
         'GST %',
         'Discount %',
-        'Expiry Date',
+        'Expiry Date (MM-YYYY)',
         'Rack / Chamber',
       ],
       medicines.map(m => [
@@ -149,7 +150,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
         m.mrp.toFixed(2),
         m.gst,
         m.disc,
-        m.expiry,
+        formatExpiryMonthYear(m.expiry),
         m.rack,
       ])
     );
@@ -408,7 +409,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
               <th className="p-3.5">Purchase / Cost</th>
               <th className="p-3.5">GST & Disc</th>
               <th className="p-3.5 font-bold text-text">Stock Valuation</th>
-              <th className="p-3.5">Expiry / Validity</th>
+              <th className="p-3.5">Expiry / Validity (MM-YYYY)</th>
               <th className="p-3.5">Rack / Chamber</th>
               <th className="p-3.5 text-right">Actions</th>
             </tr>
@@ -525,7 +526,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                         <span className="text-emerald-600 dark:text-emerald-400 font-semibold text-[11px]">Active Service</span>
                       ) : (
                         <>
-                          {i.expiry}
+                          {formatExpiryMonthYear(i.expiry)}
                           {isShortExpiry && (
                             <span className="block text-[9px] text-amber-600 dark:text-amber-400 font-bold uppercase">
                               Expiring Soon

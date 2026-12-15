@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Boxes, Save, X } from 'lucide-react';
 import { Medicine } from '../../types';
 import { getCurrencySymbol } from '../../utils/currency';
+import { formatExpiryMonthYear, parseExpiryInput } from '../../utils/dateUtils';
 
 interface EditStockModalProps {
   isOpen: boolean;
@@ -26,9 +27,11 @@ export const EditStockModal: React.FC<EditStockModalProps> = ({
 }) => {
   const currencySymbol = getCurrencySymbol(invoiceCurrency);
   const [form, setForm] = useState<Medicine | null>(medicine);
+  const [expiry, setExpiry] = useState('');
 
   useEffect(() => {
     setForm(medicine);
+    setExpiry(formatExpiryMonthYear(medicine?.expiry));
   }, [medicine]);
 
   if (!isOpen || !form) return null;
@@ -43,9 +46,15 @@ export const EditStockModal: React.FC<EditStockModalProps> = ({
       alert('Please enter medicine name');
       return;
     }
+    const expiryValue = parseExpiryInput(expiry);
+    if (!expiryValue) {
+      alert('Please enter expiry date as MM-YYYY (for example, 06-2027)');
+      return;
+    }
     onSave({
       ...form,
       name: form.name.trim(),
+      expiry: expiryValue,
       stock: Number(form.stock) || 0,
       rate: Number(form.rate) || 0,
       omrp: Number(form.omrp) || 0,
@@ -226,11 +235,17 @@ export const EditStockModal: React.FC<EditStockModalProps> = ({
             </div>
 
             <div className="col-span-2">
-              <label className="font-medium text-text-muted block mb-1">Expiry Date (YYYY-MM)</label>
+              <label className="font-medium text-text-muted block mb-1">Expiry Date (MM-YYYY)</label>
               <input
-                type="month"
-                value={form.expiry}
-                onChange={e => set('expiry', e.target.value)}
+                type="text"
+                inputMode="numeric"
+                maxLength={7}
+                value={expiry}
+                onChange={e => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  setExpiry(digits.length > 2 ? `${digits.slice(0, 2)}-${digits.slice(2)}` : digits);
+                }}
+                placeholder="MM-YYYY"
                 className="w-full p-2.5 bg-surface border border-border rounded-xl font-mono text-text outline-none focus:border-primary focus:bg-bg"
                 required
               />

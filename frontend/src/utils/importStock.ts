@@ -5,6 +5,7 @@
 // "MRP" / "Stock" still works without forcing an exact template.
 import * as XLSX from 'xlsx';
 import { Medicine } from '../types';
+import { normalizeExpiryToISO } from './dateUtils';
 
 export const IMPORT_TEMPLATE_HEADERS = [
   'Item Type',
@@ -22,7 +23,7 @@ export const IMPORT_TEMPLATE_HEADERS = [
   'Selling MRP',
   'GST %',
   'Discount %',
-  'Expiry (YYYY-MM)',
+  'Expiry (MM-YYYY)',
   'Rack / Chamber',
 ];
 
@@ -43,7 +44,7 @@ const TEMPLATE_EXAMPLE_ROWS: (string | number)[][] = [
     30.0,
     12,
     4,
-    '2027-12',
+    '12-2027',
     'RACK-A1',
   ],
   [
@@ -62,7 +63,7 @@ const TEMPLATE_EXAMPLE_ROWS: (string | number)[][] = [
     65.0,
     12,
     0,
-    '2027-06',
+    '06-2027',
     'RACK-B2',
   ],
 ];
@@ -189,7 +190,14 @@ const FIELD_ALIASES: Record<string, string[]> = {
   mrp: ['sellingmrpfeeinr', 'sellingmrp', 'currentmrp', 'mrp'],
   gst: ['gst', 'gstpercent', 'gsttaxrate'],
   disc: ['discountpercent', 'disc', 'discount'],
-  expiry: ['expiryyyyymm', 'expirydateyyyymm', 'expirydate', 'expiry'],
+  expiry: [
+    'expirymmyyyy',
+    'expirydatemmyyyy',
+    'expiryyyyymm',
+    'expirydateyyyymm',
+    'expirydate',
+    'expiry',
+  ],
   rack: ['rackchamber', 'rackid', 'rack'],
 };
 
@@ -250,6 +258,7 @@ export function mapRowsToMedicines(rows: Record<string, string>[]): ImportResult
     const tabsPerStrip = parseInt(findValue(row, 'tabsPerStrip'), 10) || (isLabTest ? 1 : 10);
     const suffix = packSuffixFor(packType);
     const pack = suffix === '*T' ? `${tabsPerStrip}*T` : `${tabsPerStrip} ${suffix}`;
+    const expiryRaw = findValue(row, 'expiry').trim();
 
     medicines.push({
       id: `IMP-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
@@ -270,7 +279,7 @@ export function mapRowsToMedicines(rows: Record<string, string>[]): ImportResult
       gst: parseFloat(findValue(row, 'gst')) || 0,
       disc: parseFloat(findValue(row, 'disc')) || 0,
       tabsPerStrip,
-      expiry: findValue(row, 'expiry').trim() || '2027-12',
+      expiry: normalizeExpiryToISO(expiryRaw) ?? (expiryRaw || '2027-12'),
       isLabTest,
       itemType: isLabTest ? 'lab_test' : 'medicine',
     });

@@ -58,6 +58,7 @@ import {
 } from '../../types';
 import {
   formatFullDateWithDay,
+  formatExpiryMonthYear,
   formatShortDayMonth,
   getPastNDays,
   getRelativeMonthYear,
@@ -341,7 +342,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             </span>
           </div>
           <p id="dash-expiry-preview" className="text-text-muted text-xs mt-2.5 truncate">
-            {expiringItems.map(e => `${e.name} (${e.expiry})`).join(', ') || 'No critical expiring medicines'}
+            {expiringItems.map(e => `${e.name} (${formatExpiryMonthYear(e.expiry)})`).join(', ') || 'No critical expiring medicines'}
           </p>
           <div className="text-[11px] text-warning font-semibold flex items-center gap-1 mt-3 group-hover:text-warning transition">
             <span>View expiring batches & return list</span>

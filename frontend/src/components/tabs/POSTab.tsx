@@ -38,7 +38,7 @@ import {
 } from '../../types';
 import { initialLabTests } from '../../data/initialData';
 import { formatWhatsAppPhone } from '../../utils/exportCsv';
-import { getTodayISODate } from '../../utils/dateUtils';
+import { formatExpiryMonthYear, getTodayISODate } from '../../utils/dateUtils';
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { CameraScannerModal } from '../modals/CameraScannerModal';
 import { BarcodeModal } from '../modals/BarcodeModal';
@@ -1152,7 +1152,7 @@ export const POSTab: React.FC<POSTabProps> = ({
                             Rack: <b className="text-text">{item.rack}</b>
                             {isExpiring && (
                               <span className="text-amber-600 dark:text-amber-400 font-bold ml-1.5">
-                                • Exp: {'expiry' in item ? item.expiry : ''}
+                                • Exp: {'expiry' in item ? formatExpiryMonthYear(item.expiry) : ''}
                               </span>
                             )}
                           </span>

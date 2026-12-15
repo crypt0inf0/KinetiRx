@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Boxes, Plus, X } from 'lucide-react';
 import { Distributor, InvoiceConfig, Medicine, MedicineGroup } from '../../types';
 import { getCurrencySymbol } from '../../utils/currency';
+import { parseExpiryInput } from '../../utils/dateUtils';
 
 // Which physical form the stock is sold in. Every type still stores its
 // "how many units in one pack" count in Medicine.tabsPerStrip (field name
@@ -98,8 +99,8 @@ export const AddStockModal: React.FC<AddStockModalProps> = ({
       alert('Please enter medicine name');
       return;
     }
-    const expiryMatch = /^(0[1-9]|1[0-2])-(\d{4})$/.exec(expiry);
-    if (!expiryMatch) {
+    const expiryValue = parseExpiryInput(expiry);
+    if (!expiryValue) {
       alert('Please enter expiry date as MM-YYYY (for example, 06-2027)');
       return;
     }
@@ -107,8 +108,6 @@ export const AddStockModal: React.FC<AddStockModalProps> = ({
       alert('Please select or type a distributor / supplier');
       return;
     }
-    const expiryValue = `${expiryMatch[2]}-${expiryMatch[1]}`;
-
     let finalDist = distSelect;
     if (distSelect === 'CUSTOM') {
       finalDist = distCustom.trim() || 'General Supplier';

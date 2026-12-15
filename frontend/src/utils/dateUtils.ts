@@ -28,6 +28,30 @@ export const getRelativeMonthYear = (monthsOffset: number): string => {
   return `${year}-${month}`;
 };
 
+export const normalizeExpiryToISO = (value: string): string | null => {
+  const trimmed = value.trim();
+  const isoMatch = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(trimmed);
+  if (isoMatch) return trimmed;
+
+  const displayMatch = /^(0?[1-9]|1[0-2])[-/](\d{2}|\d{4})$/.exec(trimmed);
+  if (!displayMatch) return null;
+
+  const month = displayMatch[1].padStart(2, '0');
+  const year = displayMatch[2].length === 2 ? `20${displayMatch[2]}` : displayMatch[2];
+  return `${year}-${month}`;
+};
+
+export const parseExpiryInput = (value: string): string | null => {
+  const match = /^(0[1-9]|1[0-2])-(\d{4})$/.exec(value.trim());
+  return match ? `${match[2]}-${match[1]}` : null;
+};
+
+export const formatExpiryMonthYear = (value?: string): string => {
+  if (!value) return '';
+  const isoValue = normalizeExpiryToISO(value);
+  return isoValue ? `${isoValue.slice(5, 7)}-${isoValue.slice(0, 4)}` : value;
+};
+
 export const formatReadableDate = (isoDateStr?: string): string => {
   if (!isoDateStr) return '';
   try {
