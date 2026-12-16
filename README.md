@@ -156,6 +156,9 @@ before removing its data manually.
 
 To build `packaging/windows/dist/KinetiRx-Setup-x64.exe` from Linux, install
 Go 1.26+, Node.js/npm, `curl`, `unzip`, `sha256sum`, and NSIS (`makensis`),
+```bash
+sudo apt-get update && sudo apt-get install -y nsis
+```
 then run:
 
 ```bash
