@@ -2,6 +2,10 @@ import { Distributor, InvoiceConfig, NeededMedOrder } from '../types';
 import { formatPatientId } from './patientUtils';
 import { downloadHtml, escHtml as esc, printHtml } from './printUtils';
 
+export function countActiveNeededMedOrders(orders: NeededMedOrder[]): number {
+  return orders.filter(order => order.status !== 'Delivered' && order.status !== 'Cancelled').length;
+}
+
 // Groups the shortage book's still-open orders ("Pending" — not yet ordered,
 // delivered, or cancelled) by their free-text distributor name, so the
 // Medicine Orders screen can turn "we're short of these" into an actual

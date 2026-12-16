@@ -6,6 +6,7 @@
 # Build artifacts
 /bin/
 /dist/
+/data/
 kinetirx-server
 *.exe
 

@@ -95,6 +95,7 @@ import {
   POSTab,
 } from './components/tabs/POSTab';
 import { getTodayISODate } from './utils/dateUtils';
+import { countActiveNeededMedOrders } from './utils/poGenerator';
 import {
   CartItem,
   DailyRegister,
@@ -292,6 +293,7 @@ export function App() {
   const [salesHistory, setSalesHistory, setSalesHistoryRaw] = useSyncedList<SalesRecord>(salesCrud, showError);
   const [expenses, setExpenses, setExpensesRaw] = useSyncedList<ExpenseRecord>(expensesApi, showError);
   const [neededMeds, setNeededMeds, setNeededMedsRaw] = useSyncedList<NeededMedOrder>(neededMedsApi, showError);
+  const activeNeededMedsCount = countActiveNeededMedOrders(neededMeds);
   const [opdVisits, setOpdVisits, setOpdVisitsRaw] = useSyncedList<OPDVisit>(opdVisitsApi, showError);
   const [marketingCampaigns, setMarketingCampaigns, setMarketingCampaignsRaw] = useSyncedList<MarketingCampaign>(
     marketingCampaignsApi,
@@ -746,7 +748,7 @@ export function App() {
         isOpenMobile={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
         dueKhataCount={patientsDue.length}
-        neededMedsCount={neededMeds.length}
+        neededMedsCount={activeNeededMedsCount}
         opdCount={opdVisits.length}
         userPermissions={currentUser.permissions}
       />

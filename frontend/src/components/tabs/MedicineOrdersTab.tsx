@@ -19,6 +19,7 @@ import { formatPatientId, stripPatientIdPrefix } from '../../utils/patientUtils'
 import { exportToCSV } from '../../utils/exportCsv';
 import {
   downloadPurchaseOrder,
+  countActiveNeededMedOrders,
   findDistributorByName,
   groupNeededMedsByDistributor,
   printPurchaseOrder,
@@ -55,6 +56,7 @@ export const MedicineOrdersTab: React.FC<MedicineOrdersTabProps> = ({
   // Purchase Order" below. Only "Pending" orders are eligible: anything
   // already ordered/delivered/cancelled has no business being on a new PO.
   const pendingByDistributor = useMemo(() => groupNeededMedsByDistributor(neededMeds), [neededMeds]);
+  const activeOrdersCount = countActiveNeededMedOrders(neededMeds);
 
   const nextPoNumber = () => {
     const n = `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(poCounter).padStart(3, '0')}`;
@@ -171,7 +173,7 @@ export const MedicineOrdersTab: React.FC<MedicineOrdersTabProps> = ({
               <span>Special Medicine Need Orders</span>
             </h2>
             <span className="bg-primary/20 border border-primary/30 text-primary text-xs font-mono px-3 py-0.5 rounded-full font-bold">
-              {neededMeds.length} Orders
+              {activeOrdersCount} Active Orders
             </span>
           </div>
           <p className="text-xs text-text-muted mt-1 max-w-2xl">
