@@ -70,10 +70,23 @@ try {
 
         if (!(Test-Path (Join-Path $dataDir 'PG_VERSION'))) {
             $passwordFile = Join-Path $dataRoot 'postgres-password.tmp'
-            Set-Content -NoNewline -Encoding ASCII -Path $passwordFile -Value $secrets.PostgresPassword
-            & $initdb -D $dataDir -U postgres "--pwfile=$passwordFile" --auth-host=scram-sha-256 --auth-local=scram-sha-256
-            if ($LASTEXITCODE -ne 0) { throw "PostgreSQL database initialization failed (exit code $LASTEXITCODE)." }
-            Remove-Item -LiteralPath $passwordFile -Force
+            if (Test-Path $passwordFile) {
+                Remove-Item -LiteralPath $passwordFile -Force
+            }
+            try {
+                New-Item -ItemType File -Path $passwordFile | Out-Null
+                $currentUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+                & icacls.exe $passwordFile /inheritance:r /grant:r "*$($currentUserSid):(F)" '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw 'Could not secure the temporary PostgreSQL password file.' }
+                Set-Content -NoNewline -Encoding ASCII -Path $passwordFile -Value $secrets.PostgresPassword
+
+                & $initdb -D $dataDir -U postgres "--pwfile=$passwordFile" --auth-host=scram-sha-256 --auth-local=scram-sha-256
+                if ($LASTEXITCODE -ne 0) { throw "PostgreSQL database initialization failed (exit code $LASTEXITCODE)." }
+            } finally {
+                if (Test-Path $passwordFile) {
+                    Remove-Item -LiteralPath $passwordFile -Force
+                }
+            }
 
             Add-Content -Path (Join-Path $dataDir 'postgresql.conf') -Value "`n# KinetiRx local-only database settings`nlisten_addresses = '127.0.0.1'`nport = $port`n"
         }
