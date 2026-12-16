@@ -45,8 +45,9 @@ function Ensure-PostgresService {
 }
 
 New-Item -ItemType Directory -Force -Path $dataRoot, $logDir, $backupDir | Out-Null
+$currentUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 & icacls.exe $dataRoot /inheritance:r | Out-Null
-& icacls.exe $dataRoot /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
+& icacls.exe $dataRoot /grant:r "*$($currentUserSid):(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not secure the KinetiRx data directory ACL.' }
 
 if (Test-Path $portFile) {
@@ -170,7 +171,6 @@ try {
             }
             try {
                 New-Item -ItemType File -Path $passwordFile | Out-Null
-                $currentUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
                 & icacls.exe $passwordFile /inheritance:r /grant:r "*$($currentUserSid):(F)" '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw 'Could not secure the temporary PostgreSQL password file.' }
                 Set-Content -NoNewline -Encoding ASCII -Path $passwordFile -Value $secrets.PostgresPassword
