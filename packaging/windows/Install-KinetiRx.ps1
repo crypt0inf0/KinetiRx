@@ -44,7 +44,7 @@ function Ensure-PostgresService {
     Set-Service -Name $ServiceName -StartupType Automatic
 }
 
-New-Item -ItemType Directory -Force -Path $logDir, $dataDir, $backupDir | Out-Null
+New-Item -ItemType Directory -Force -Path $dataRoot, $logDir, $backupDir | Out-Null
 & icacls.exe $dataRoot /inheritance:r | Out-Null
 & icacls.exe $dataRoot /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not secure the KinetiRx data directory ACL.' }
@@ -153,6 +153,17 @@ try {
         }
 
         if (!(Test-Path (Join-Path $dataDir 'PG_VERSION'))) {
+            if (Test-Path -LiteralPath $dataDir) {
+                if (!(Test-Path -LiteralPath $dataDir -PathType Container)) {
+                    throw 'The PostgreSQL data path exists but is not a directory.'
+                }
+                $existingData = @(Get-ChildItem -LiteralPath $dataDir -Force)
+                if ($existingData.Count -gt 0) {
+                    throw 'The PostgreSQL data directory is not initialized and contains files. No files were deleted; contact support before continuing.'
+                }
+                Remove-Item -LiteralPath $dataDir -Force
+            }
+
             $passwordFile = Join-Path $dataRoot 'postgres-password.tmp'
             if (Test-Path $passwordFile) {
                 Remove-Item -LiteralPath $passwordFile -Force
