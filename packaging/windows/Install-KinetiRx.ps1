@@ -6,16 +6,99 @@ $dataRoot = Join-Path $env:ProgramData 'KinetiRx'
 $logDir = Join-Path $dataRoot 'logs'
 $dataDir = Join-Path $dataRoot 'postgres'
 $configPath = Join-Path $dataRoot 'backend.env'
+$portFile = Join-Path $dataRoot 'postgres.port'
 $bootstrapPath = Join-Path $dataRoot 'setup-secrets.json'
-$port = 54329
+$port = $null
 $backendPort = 3080
 $postgresService = 'KinetiRxPostgres'
 $backendService = 'KinetiRxBackend'
+
+function Ensure-PostgresService {
+    param(
+        [string]$ServiceName,
+        [string]$PgCtlPath,
+        [string]$DataPath,
+        [int]$Port
+    )
+
+    $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($service) {
+        $serviceConfig = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
+        if (!$serviceConfig) { throw "Could not inspect the $ServiceName service." }
+        if ($serviceConfig.PathName -notlike "*-p $Port*" -or $serviceConfig.PathName -notlike "*$DataPath*") {
+            if ($service.Status -ne 'Stopped') {
+                Stop-Service -Name $ServiceName -Force
+                $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+            }
+            & $PgCtlPath unregister -N $ServiceName
+            if ($LASTEXITCODE -ne 0) { throw "Could not reconfigure the $ServiceName service (exit code $LASTEXITCODE)." }
+            $service = $null
+        }
+    }
+
+    if (!$service) {
+        & $PgCtlPath register -N $ServiceName -D $DataPath -S auto -o "-p $Port"
+        if ($LASTEXITCODE -ne 0) { throw "Could not register the $ServiceName service (exit code $LASTEXITCODE)." }
+    }
+    Set-Service -Name $ServiceName -StartupType Automatic
+}
 
 New-Item -ItemType Directory -Force -Path $logDir, $dataDir | Out-Null
 & icacls.exe $dataRoot /inheritance:r | Out-Null
 & icacls.exe $dataRoot /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not secure the KinetiRx data directory ACL.' }
+
+if (Test-Path $portFile) {
+    $portText = (Get-Content -Raw $portFile).Trim()
+    if ($portText -notmatch '^\d{1,5}$') { throw 'The saved PostgreSQL port is invalid.' }
+    $port = [int]$portText
+    if ($port -lt 1 -or $port -gt 65535) { throw 'The saved PostgreSQL port is outside the valid range.' }
+} elseif (Test-Path $configPath) {
+    $databaseURLLine = Get-Content $configPath | Where-Object { $_ -like 'DATABASE_URL=*' } | Select-Object -First 1
+    if ($databaseURLLine -notmatch '^DATABASE_URL=postgres://[^@]+@127\.0\.0\.1:(\d+)/') {
+        throw 'Could not determine the PostgreSQL port from the existing private configuration.'
+    }
+    $port = [int]$Matches[1]
+}
+
+if ($null -ne $port) {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $port)
+    try {
+        $listener.Start()
+    } catch [System.Net.Sockets.SocketException] {
+        $port = $null
+    } finally {
+        $listener.Stop()
+    }
+}
+
+if ($null -eq $port) {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    try {
+        $listener.Start()
+        $port = $listener.LocalEndpoint.Port
+    } finally {
+        $listener.Stop()
+    }
+}
+Set-Content -Encoding ASCII -Path $portFile -Value $port
+
+if (Test-Path $configPath) {
+    $configLines = @(Get-Content $configPath)
+    $databaseURLFound = $false
+    for ($index = 0; $index -lt $configLines.Count; $index++) {
+        if ($configLines[$index] -like 'DATABASE_URL=*') {
+            if ($configLines[$index] -notmatch '^(DATABASE_URL=postgres://[^@]+@127\.0\.0\.1:)\d+(/.*)$') {
+                throw 'The PostgreSQL URL in the private configuration is invalid.'
+            }
+            $configLines[$index] = "$($Matches[1])$port$($Matches[2])"
+            $databaseURLFound = $true
+            break
+        }
+    }
+    if (!$databaseURLFound) { throw 'The private configuration does not contain DATABASE_URL.' }
+    Set-Content -Encoding ASCII -Path $configPath -Value $configLines
+}
 
 Start-Transcript -Path (Join-Path $logDir 'install.log') -Append | Out-Null
 try {
@@ -91,11 +174,7 @@ try {
             Add-Content -Path (Join-Path $dataDir 'postgresql.conf') -Value "`n# KinetiRx local-only database settings`nlisten_addresses = '127.0.0.1'`nport = $port`n"
         }
 
-        if (!(Get-Service -Name $postgresService -ErrorAction SilentlyContinue)) {
-            & $pgCtl register -N $postgresService -D $dataDir -S auto -o "-p $port"
-            if ($LASTEXITCODE -ne 0) { throw "Could not register the PostgreSQL Windows service (exit code $LASTEXITCODE)." }
-        }
-        Set-Service -Name $postgresService -StartupType Automatic
+        Ensure-PostgresService -ServiceName $postgresService -PgCtlPath $pgCtl -DataPath $dataDir -Port $port
         if ((Get-Service -Name $postgresService).Status -ne 'Running') {
             Start-Service -Name $postgresService
         }
@@ -143,11 +222,7 @@ try {
         Remove-Item -LiteralPath $bootstrapPath -Force -ErrorAction SilentlyContinue
     }
 
-    if (!(Get-Service -Name $postgresService -ErrorAction SilentlyContinue)) {
-        & $pgCtl register -N $postgresService -D $dataDir -S auto -o "-p $port"
-        if ($LASTEXITCODE -ne 0) { throw "Could not register the PostgreSQL Windows service (exit code $LASTEXITCODE)." }
-    }
-    Set-Service -Name $postgresService -StartupType Automatic
+    Ensure-PostgresService -ServiceName $postgresService -PgCtlPath $pgCtl -DataPath $dataDir -Port $port
     if ((Get-Service -Name $postgresService).Status -ne 'Running') {
         Start-Service -Name $postgresService
     }
