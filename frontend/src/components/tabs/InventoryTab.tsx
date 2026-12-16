@@ -37,6 +37,7 @@ interface InventoryTabProps {
   onOpenAddLabStockModal: () => void;
   onOpenDistributorsModal: () => void;
   onOpenManageGroupsModal: () => void;
+  onOpenManagePackTypesModal: () => void;
   onOpenLowStockReorderModal: () => void;
 }
 
@@ -48,6 +49,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
   onOpenAddLabStockModal,
   onOpenDistributorsModal,
   onOpenManageGroupsModal,
+  onOpenManagePackTypesModal,
   onOpenLowStockReorderModal,
 }) => {
   const [search, setSearch] = useState('');
@@ -258,6 +260,14 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
           >
             <Tags className="w-3.5 h-3.5 text-primary" />
             <span>Manage Groups</span>
+          </button>
+
+          <button
+            onClick={onOpenManagePackTypesModal}
+            className="bg-surface-elevated hover:bg-border text-text border border-border font-semibold px-3.5 py-2 rounded-2xl text-xs flex items-center gap-1.5 backdrop-blur-md transition cursor-pointer"
+          >
+            <Tags className="w-3.5 h-3.5 text-primary" />
+            <span>Manage Pack Types</span>
           </button>
 
           <button

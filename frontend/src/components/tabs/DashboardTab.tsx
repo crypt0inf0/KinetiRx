@@ -287,7 +287,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               <span>Pharmacy Overview & Live Analytics</span>
             </h1>
             <span className="bg-emerald-500/20 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-mono font-bold text-xs px-3 py-1 rounded-full flex items-center gap-1.5 backdrop-blur-md">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
               <span>{formatFullDateWithDay(todayISO)}</span>
             </span>
           </div>

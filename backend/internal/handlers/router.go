@@ -63,6 +63,17 @@ func RegisterRoutes(r *gin.Engine, d *Deps) {
 			medGroups.DELETE("/:id", d.DeleteMedicineGroup)
 		}
 
+		// Medicine pack types (managed inventory picklist)
+		packTypes := authed.Group("/medicine-pack-types")
+		packTypes.Use(middleware.RequirePermission(models.TabType("inventory")))
+		{
+			packTypes.GET("", d.ListMedicinePackTypes)
+			packTypes.GET("/:id", d.GetMedicinePackType)
+			packTypes.POST("", d.CreateMedicinePackType)
+			packTypes.PUT("/:id", d.UpdateMedicinePackType)
+			packTypes.DELETE("/:id", d.DeleteMedicinePackType)
+		}
+
 		// Patients
 		pat := authed.Group("/patients")
 		pat.Use(middleware.RequirePermission(models.TabType("patients")))

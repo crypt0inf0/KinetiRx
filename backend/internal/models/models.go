@@ -254,6 +254,14 @@ type MedicineGroup struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// MedicinePackType is a managed picklist entry used by the inventory stock form.
+type MedicinePackType struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
 // DoctorProfile is a shared directory entry used by POS and patient workflows.
 type DoctorProfile struct {
 	ID            string    `json:"id"`

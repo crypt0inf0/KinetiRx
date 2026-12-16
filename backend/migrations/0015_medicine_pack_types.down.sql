@@ -1,0 +1,1 @@
+DROP TABLE medicine_pack_types;

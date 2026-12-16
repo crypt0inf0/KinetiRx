@@ -116,7 +116,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 KinetiRx
               </h1>
               <div className="flex items-center gap-1.5 mt-0.5">
-                <span className="inline-block w-2 h-2 rounded-full bg-success animate-pulse" />
+                <span className="inline-block w-2 h-2 rounded-full bg-success" />
                 <p className="text-xs text-text-muted font-medium">{activeUserRole}</p>
               </div>
             </div>

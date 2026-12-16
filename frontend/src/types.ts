@@ -22,6 +22,11 @@ export interface MedicineGroup {
   name: string;
 }
 
+export interface MedicinePackType {
+  id: string;
+  name: string;
+}
+
 export interface DoctorProfile {
   id: string;
   name: string;

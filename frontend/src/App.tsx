@@ -21,6 +21,7 @@ import {
   AddStockModal,
 } from './components/modals/AddStockModal';
 import { ManageMedicineGroupsModal } from './components/modals/ManageMedicineGroupsModal';
+import { ManageMedicinePackTypesModal } from './components/modals/ManageMedicinePackTypesModal';
 import { LowStockReorderModal } from './components/modals/LowStockReorderModal';
 import {
   AIFinderModal,
@@ -108,6 +109,7 @@ import {
   MarketingCampaign,
   Medicine,
   MedicineGroup,
+  MedicinePackType,
   NeededMedOrder,
   OPDVisit,
   OrganizationOnboardingData,
@@ -133,6 +135,7 @@ import {
   invoiceConfigApi,
   marketingCampaignsApi,
   medicineGroupsApi,
+  medicinePackTypesApi,
   medicinesApi,
   neededMedsApi,
   opdVisitsApi,
@@ -279,6 +282,7 @@ export function App() {
   // ---------------------------------------------------------------------
   const [medicines, setMedicines, setMedicinesRaw] = useSyncedList<Medicine>(medicinesApi, showError);
   const [medicineGroups, setMedicineGroups, setMedicineGroupsRaw] = useSyncedList<MedicineGroup>(medicineGroupsApi, showError);
+  const [medicinePackTypes, setMedicinePackTypes, setMedicinePackTypesRaw] = useSyncedList<MedicinePackType>(medicinePackTypesApi, showError);
   const [distributors, setDistributors, setDistributorsRaw] = useSyncedList<Distributor>(distributorsApi, showError);
   const [doctors, setDoctors, setDoctorsRaw] = useSyncedList<DoctorProfile>(doctorsApi, showError);
   const [patients, setPatients, setPatientsRaw] = useSyncedList<PatientRecord>(patientsApi, showError);
@@ -388,6 +392,7 @@ export function App() {
     Promise.allSettled([
       safeList(medicinesApi.list, setMedicinesRaw, 'medicines'),
       safeList(medicineGroupsApi.list, setMedicineGroupsRaw, 'medicine groups'),
+      safeList(medicinePackTypesApi.list, setMedicinePackTypesRaw, 'medicine pack types'),
       safeList(distributorsApi.list, setDistributorsRaw, 'distributors'),
       safeList(loadDoctorsAndMigrateLegacyNames, setDoctorsRaw, 'doctor profiles'),
       safeList(patientsApi.list, setPatientsRaw, 'patients'),
@@ -449,6 +454,7 @@ export function App() {
     if (prevUserRef.current && !currentUser) {
       setMedicinesRaw([]);
       setMedicineGroupsRaw([]);
+      setMedicinePackTypesRaw([]);
       setDistributorsRaw([]);
       setDoctorsRaw([]);
       setPatientsRaw([]);
@@ -480,6 +486,7 @@ export function App() {
   const [distributorModalOpen, setDistributorModalOpen] = useState(false);
   const [addStockModalOpen, setAddStockModalOpen] = useState(false);
   const [manageGroupsModalOpen, setManageGroupsModalOpen] = useState(false);
+  const [managePackTypesModalOpen, setManagePackTypesModalOpen] = useState(false);
   const [lowStockReorderModalOpen, setLowStockReorderModalOpen] = useState(false);
   const [addLabStockModalOpen, setAddLabStockModalOpen] = useState(false);
   const [addNeedMedModalOpen, setAddNeedMedModalOpen] = useState(false);
@@ -883,6 +890,7 @@ export function App() {
                 onOpenAddLabStockModal={() => setAddLabStockModalOpen(true)}
                 onOpenDistributorsModal={() => setDistributorModalOpen(true)}
                 onOpenManageGroupsModal={() => setManageGroupsModalOpen(true)}
+                onOpenManagePackTypesModal={() => setManagePackTypesModalOpen(true)}
                 onOpenLowStockReorderModal={() => setLowStockReorderModalOpen(true)}
               />
             )}
@@ -1061,6 +1069,7 @@ export function App() {
         distributors={distributors}
         setDistributors={setDistributors}
         medicineGroups={medicineGroups}
+        medicinePackTypes={medicinePackTypes}
         medicines={medicines}
         onSaveMedicine={m =>
           setMedicines(prev => {
@@ -1100,6 +1109,13 @@ export function App() {
         onClose={() => setManageGroupsModalOpen(false)}
         groups={medicineGroups}
         setGroups={setMedicineGroups}
+      />
+
+      <ManageMedicinePackTypesModal
+        isOpen={managePackTypesModalOpen}
+        onClose={() => setManagePackTypesModalOpen(false)}
+        packTypes={medicinePackTypes}
+        setPackTypes={setMedicinePackTypes}
       />
 
       {/* 4D. Low Stock Bulk Reorder Modal */}

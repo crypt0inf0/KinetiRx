@@ -508,6 +508,15 @@ marked `json:"-"` in the Go model and cannot leak through this or any other endp
 whenever an admin sets a new `password` via update — it's cleared only by
 the employee themselves via `PUT /api/auth/password`.
 
+Safety rails (all return `409 conflict`):
+- Cannot delete or demote (`role` != `admin`) the **last remaining** admin account.
+- Cannot delete **your own** account while authenticated as it.
+
+Valid `permissions` values (any of): `dashboard`, `daily-calc`, `daily-sales`,
+`pos`, `due-khata`, `medicine-orders`, `inventory`, `inward`, `inward-ocr`,
+`opd`, `patients`, `expenses`, `business-dev`, `employee-mgmt`,
+`invoice-settings`, `system-reset`. Unknown values return `400`.
+
 ---
 
 ## Medicine Groups — `/api/medicine-groups`
@@ -533,14 +542,27 @@ itself stays free-text with no FK, so this is purely picker/management UI.
 Seeded on first migration with the values already in use before this list
 was admin-managed: `General`, `Dr. Sayan Majumdar`, `Dr. T.K. Khan`.
 
-Safety rails (all return `409 conflict`):
-- Cannot delete or demote (`role` != `admin`) the **last remaining** admin account.
-- Cannot delete **your own** account while authenticated as it.
+## Medicine Pack Types — `/api/medicine-pack-types`
+Permission: `inventory` (or `admin` role). A managed picklist used by the
+Medicine & Lab Stock Management form; existing stock pack values remain
+free-text and are not changed when an option is removed.
 
-Valid `permissions` values (any of): `dashboard`, `daily-calc`, `daily-sales`,
-`pos`, `due-khata`, `medicine-orders`, `inventory`, `inward`, `inward-ocr`,
-`opd`, `patients`, `expenses`, `business-dev`, `employee-mgmt`,
-`invoice-settings`, `system-reset`. Unknown values return `400`.
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/medicine-pack-types` | List all, ordered by name |
+| GET | `/api/medicine-pack-types/:id` | Get one |
+| POST | `/api/medicine-pack-types` | Create |
+| PUT | `/api/medicine-pack-types/:id` | Rename |
+| DELETE | `/api/medicine-pack-types/:id` | Delete |
+
+```json
+{
+  "id": "string (optional on create)", "name": "string (required, unique)",
+  "createdAt": "...", "updatedAt": "..."
+}
+```
+Seeded with the existing stock form options: `Strip`, `Bottle`, `Tube`,
+`Vial`, `Sachet`, `Box`, `Jar`, `Ampoule`, and `Other`.
 
 ---
 

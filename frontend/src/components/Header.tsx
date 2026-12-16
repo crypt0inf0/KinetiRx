@@ -112,7 +112,7 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={onOpenAIFinder}
             className="flex items-center gap-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-lg shadow-primary/10 backdrop-blur-md cursor-pointer"
           >
-            <Sparkles className="w-3.5 h-3.5 animate-pulse" />
+            <Sparkles className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">AI Medicine Finder</span>
             <span className="sm:hidden">AI Finder</span>
           </button>

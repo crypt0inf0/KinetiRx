@@ -14,6 +14,7 @@ import {
   MarketingCampaign,
   Medicine,
   MedicineGroup,
+  MedicinePackType,
   NeededMedOrder,
   OPDVisit,
   PatientDue,
@@ -215,6 +216,7 @@ function crud<T extends { id?: string }>(basePath: string): CrudClient<T> {
 
 export const medicinesApi = crud<Medicine>('/api/medicines');
 export const medicineGroupsApi = crud<MedicineGroup>('/api/medicine-groups');
+export const medicinePackTypesApi = crud<MedicinePackType>('/api/medicine-pack-types');
 export const patientsApi = crud<PatientRecord>('/api/patients');
 export const doctorsApi = crud<DoctorProfile>('/api/doctors');
 
