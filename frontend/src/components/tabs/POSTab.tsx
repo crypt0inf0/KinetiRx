@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Barcode as BarcodeIcon,
@@ -44,6 +44,7 @@ import { CameraScannerModal } from '../modals/CameraScannerModal';
 import { BarcodeModal } from '../modals/BarcodeModal';
 import { getCurrencySymbol } from '../../utils/currency';
 import { SearchClearButton } from '../SearchClearButton';
+import { formatInvoiceItemRate } from '../../utils/receiptPrint';
 import {
   cleanPhoneNumber,
   formatPatientId,
@@ -93,6 +94,48 @@ const createPOSBillDraft = (id: number, patientId: string): POSBillDraft => ({
   customPayMode: '',
   paidAmt: '',
 });
+
+const getBilledQuantity = (item: CartItem) => {
+  const qty = Number(item.qty ?? item.quantity ?? 1);
+  const tabsPerStrip = Math.max(1, Number(item.tabsPerStrip) || 1);
+  return item.unitType === 'strip' || item.unitType === 'return'
+    ? qty * tabsPerStrip
+    : qty;
+};
+
+const getBilledUnitPrice = (item: CartItem) => {
+  const price = Number(item.price ?? item.mrp ?? 0);
+  const tabsPerStrip = Math.max(1, Number(item.tabsPerStrip) || 1);
+  return item.unitType === 'strip' || item.unitType === 'return'
+    ? price / tabsPerStrip
+    : price;
+};
+
+const getBilledUnitName = (item: CartItem) =>
+  Number(item.tabsPerStrip) > 1 ? 'tablets' : 'units';
+
+const getBilledInvoiceItem = (
+  item: CartItem
+): InvoicePrintData['items'][number] & { hsn?: string; gst?: number } => {
+  const qty = getBilledQuantity(item);
+  const price = getBilledUnitPrice(item);
+  return {
+    name: `${item.name}${getBilledUnitName(item) === 'tablets' ? ' (tablets)' : ''}`,
+    qty,
+    price,
+    total: Number((price * qty).toFixed(2)),
+    hsn: item.hsn,
+    gst: item.gst,
+  };
+};
+
+const POS_ITEM_ROW_HEIGHT = 104;
+const POS_ITEM_LIST_MAX_HEIGHT = 320;
+const POS_ITEM_LIST_HEADER_HEIGHT = 40;
+const POS_ITEM_LIST_OVERSCAN = 4;
+const POS_ITEM_LIST_VISIBLE_COUNT =
+  Math.ceil((POS_ITEM_LIST_MAX_HEIGHT - POS_ITEM_LIST_HEADER_HEIGHT) / POS_ITEM_ROW_HEIGHT) +
+  POS_ITEM_LIST_OVERSCAN * 2;
 
 const hasBillDraftContent = (draft: POSBillDraft) =>
   draft.cart.length > 0 ||
@@ -154,6 +197,7 @@ export const POSTab: React.FC<POSTabProps> = ({
 }) => {
   // Discount percentage state (0% to 100%)
   const currencySymbol = getCurrencySymbol(invoiceConfig.currency);
+  const medicinesById = useMemo(() => new Map(medicines.map(m => [m.id, m] as const)), [medicines]);
   const [discountPercent, setDiscountPercent] = useState<number>(0);
 
   // Patient Form States
@@ -171,13 +215,35 @@ export const POSTab: React.FC<POSTabProps> = ({
   const [billingMode, setBillingMode] = useState<'med' | 'lab'>('med');
   const [searchQuery, setSearchQuery] = useState('');
   const [doctorGroupFilter, setDoctorGroupFilter] = useState('all');
+  const itemListRef = useRef<HTMLDivElement>(null);
+  const [itemListScrollTop, setItemListScrollTop] = useState(0);
+
+  const resetItemListScroll = () => {
+    setItemListScrollTop(0);
+    if (itemListRef.current) itemListRef.current.scrollTop = 0;
+  };
+
+  const handleSearchQueryChange = (query: string) => {
+    setSearchQuery(query);
+    resetItemListScroll();
+  };
 
   // Payment states
   const [payMode, setPayMode] = useState<string>('Cash');
   const [customPayMode, setCustomPayMode] = useState('');
   const [paidAmt, setPaidAmt] = useState<number | ''>('');
+  const [isBillPreviewOpen, setIsBillPreviewOpen] = useState(false);
   const [lastGeneratedInvoice, setLastGeneratedInvoice] = useState<InvoicePrintData | null>(null);
   const [checkoutSuccessMsg, setCheckoutSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isBillPreviewOpen) return;
+    const handlePreviewKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsBillPreviewOpen(false);
+    };
+    window.addEventListener('keydown', handlePreviewKeyDown);
+    return () => window.removeEventListener('keydown', handlePreviewKeyDown);
+  }, [isBillPreviewOpen]);
 
   // Local-only fallback for the instant initial suggestion and for when the
   // server reservation below fails (e.g. offline). Shared with every other
@@ -324,6 +390,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     setCustomDoc(draft.customDoc);
     setBillingMode(draft.billingMode);
     setSearchQuery(draft.searchQuery);
+    resetItemListScroll();
     setDoctorGroupFilter(draft.doctorGroupFilter);
     setPayMode(draft.payMode);
     setCustomPayMode(draft.customPayMode);
@@ -350,15 +417,16 @@ export const POSTab: React.FC<POSTabProps> = ({
     const tabToClose = billTabs.find(tab => tab.id === id);
     if (!tabToClose) return;
 
+    const closedIndex = billTabs.findIndex(tab => tab.id === id);
+    const billNumber = closedIndex + 1;
     const draftToClose = id === activeBillId ? captureActiveBill() : tabToClose;
     if (
       hasBillDraftContent(draftToClose) &&
-      !window.confirm(`Close Bill ${id} and discard its items and entered bill details?`)
+      !window.confirm(`Close Bill ${billNumber} and discard its items and entered bill details?`)
     ) {
       return;
     }
 
-    const closedIndex = billTabs.findIndex(tab => tab.id === id);
     const remainingTabs = billTabs.filter(tab => tab.id !== id);
     if (remainingTabs.length === 0) {
       const newDraft = createPOSBillDraft(
@@ -431,13 +499,13 @@ export const POSTab: React.FC<POSTabProps> = ({
 
     if (isLoose) {
       unitPrice = tabs > 0 ? Number((baseMrp / tabs).toFixed(2)) : baseMrp;
-      displayName = `${item.name} (Loose × ${customQty || 1})`;
+      displayName = item.name;
     } else if (isReturn) {
-      unitPrice = -Math.abs(baseMrp);
       displayName = `[RETURN] ${item.name}`;
     }
 
     const qty = customQty !== undefined ? customQty : 1;
+    const signedQty = isReturn ? -Math.abs(qty) : qty;
 
     // Check if matching item already exists in cart with same unitType
     const existingIndex = cart.findIndex(
@@ -448,7 +516,7 @@ export const POSTab: React.FC<POSTabProps> = ({
       setCart(prev =>
         prev.map((c, idx) => {
           if (idx === existingIndex) {
-            const nextQty = (c.qty || 1) + qty;
+            const nextQty = Number(c.qty || 1) + signedQty;
             return {
               ...c,
               qty: nextQty,
@@ -468,8 +536,8 @@ export const POSTab: React.FC<POSTabProps> = ({
         name: displayName,
         batch: 'batch' in item ? item.batch : 'LAB-01',
         expiry: 'expiry' in item ? item.expiry : '2027-12',
-        qty: isReturn ? -Math.abs(qty) : qty,
-        quantity: isReturn ? -Math.abs(qty) : qty,
+        qty: signedQty,
+        quantity: signedQty,
         unitType: isLoose ? 'loose' : isReturn ? 'return' : 'strip',
         price: unitPrice,
         unitPrice: unitPrice,
@@ -478,7 +546,7 @@ export const POSTab: React.FC<POSTabProps> = ({
         rack: item.rack,
         gst: 'gst' in item ? Number(item.gst) || 0 : 0,
         hsn: 'hsn' in item ? item.hsn : undefined,
-        totalPrice: Number((qty * unitPrice).toFixed(2)),
+        totalPrice: Number((signedQty * unitPrice).toFixed(2)),
       };
 
       setCart(prev => [...prev, newItem]);
@@ -497,7 +565,7 @@ export const POSTab: React.FC<POSTabProps> = ({
   // every render, so a freshly-generated barcode shows immediately instead
   // of leaving the modal stuck on "No barcode assigned yet."
   const [barcodeTargetId, setBarcodeTargetId] = useState<string | null>(null);
-  const barcodeTarget = medicines.find(m => m.id === barcodeTargetId) || null;
+  const barcodeTarget = barcodeTargetId ? medicinesById.get(barcodeTargetId) || null : null;
 
   const handleBarcodeScan = (code: string) => {
     const trimmed = code.trim();
@@ -508,7 +576,7 @@ export const POSTab: React.FC<POSTabProps> = ({
       handleAddToCart(match, 'strip', 1);
       setScanFeedback({ ok: true, msg: `Added: ${match.name}` });
     } else {
-      setSearchQuery(trimmed);
+      handleSearchQueryChange(trimmed);
       setScanFeedback({ ok: false, msg: `No item found for barcode ${trimmed} — showing search instead` });
     }
     setShowCameraScanner(false);
@@ -525,16 +593,16 @@ export const POSTab: React.FC<POSTabProps> = ({
       return;
     }
     setCart(prev =>
-      prev.map(c =>
-        c.cartId === cartId
-          ? {
-              ...c,
-              qty: newQty,
-              quantity: newQty,
-              totalPrice: Number((newQty * c.price).toFixed(2)),
-            }
-          : c
-      )
+      prev.map(c => {
+        if (c.cartId !== cartId) return c;
+        const qty = c.unitType === 'return' ? -Math.abs(newQty) : newQty;
+        return {
+          ...c,
+          qty,
+          quantity: qty,
+          totalPrice: Number((qty * c.price).toFixed(2)),
+        };
+      })
     );
   };
 
@@ -587,6 +655,14 @@ export const POSTab: React.FC<POSTabProps> = ({
     }
   };
 
+  const handleOpenBillPreview = () => {
+    if (cart.length === 0) {
+      alert('Your cart is empty. Please add medicines or lab tests before reviewing the bill.');
+      return;
+    }
+    setIsBillPreviewOpen(true);
+  };
+
   // GENERATE BILL & PRINT PDF
   const handleGenerateBill = async () => {
     if (cart.length === 0) {
@@ -632,18 +708,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     const formattedAgeGender = `${age ? age + ' Yrs' : '--'} / ${gender}`;
 
     // Itemized invoice lines
-    const invoiceItems = cart.map(c => {
-      const p = Number(c.price ?? c.mrp ?? 0);
-      const q = Number(c.qty ?? c.quantity ?? 1);
-      return {
-        name: c.name,
-        qty: q,
-        price: p,
-        total: Number((p * q).toFixed(2)),
-        hsn: c.hsn,
-        gst: c.gst,
-      };
-    });
+    const invoiceItems = cart.map(getBilledInvoiceItem);
 
     const invoiceData: InvoicePrintData = {
       invNo: invNumber,
@@ -702,13 +767,13 @@ export const POSTab: React.FC<POSTabProps> = ({
         inv: invNumber,
         invoiceNo: invNumber,
         date: dateStr,
-        name: cart.map(c => `${c.name} (${c.qty})`).join(', '),
+        name: cart.map(c => `${c.name} (${getBilledQuantity(c)} ${getBilledUnitName(c)})`).join(', '),
         cust: patientName.trim() || 'Counter Customer',
         patient: patientName.trim() || 'Counter Customer',
         patientId: salePatientId,
         phone: phone.trim() || 'N/A',
-        items: cart.map(c => `${c.name} (x${c.qty})`).join(', '),
-        qty: `${cart.reduce((s, c) => s + Math.abs(c.qty), 0)} Items`,
+        items: cart.map(c => `${c.name} (x${getBilledQuantity(c)} ${getBilledUnitName(c)})`).join(', '),
+        qty: `${cart.reduce((sum, item) => sum + Math.abs(getBilledQuantity(item)), 0)} Units`,
         amt: grandTotal,
         total: grandTotal,
         mode: finalPayMode,
@@ -816,7 +881,7 @@ export const POSTab: React.FC<POSTabProps> = ({
             purchaseHistory: [
               {
                 date: dateStr,
-                items: cart.map(c => `${c.name} (${c.qty})`).join(', '),
+                items: cart.map(c => `${c.name} (${getBilledQuantity(c)} ${getBilledUnitName(c)})`).join(', '),
                 amount: grandTotal,
               },
               ...(cur.purchaseHistory || []),
@@ -844,7 +909,7 @@ export const POSTab: React.FC<POSTabProps> = ({
             purchaseHistory: [
               {
                 date: dateStr,
-                items: cart.map(c => `${c.name} (${c.qty})`).join(', '),
+                items: cart.map(c => `${c.name} (${getBilledQuantity(c)} ${getBilledUnitName(c)})`).join(', '),
                 amount: grandTotal,
               },
             ],
@@ -860,6 +925,7 @@ export const POSTab: React.FC<POSTabProps> = ({
 
     // Launch PDF Print Modal
     onPrintInvoice(invoiceData);
+    setIsBillPreviewOpen(false);
 
     // The completed bill is captured above, so this draft can reset for the
     // next customer without affecting the other open bills.
@@ -878,7 +944,13 @@ export const POSTab: React.FC<POSTabProps> = ({
       return;
     }
 
-    const itemsSummary = cart.map(c => `• ${c.name} × ${c.qty} = ${currencySymbol}${(c.price * c.qty).toFixed(2)}`).join('\n');
+    const itemsSummary = cart.map(c => {
+      const qty = getBilledQuantity(c);
+      const price = getBilledUnitPrice(c);
+      const lineTotal = Number((qty * price).toFixed(2));
+      const unitRate = formatInvoiceItemRate({ name: c.name, qty, price, total: lineTotal });
+      return `• ${c.name} × ${qty} ${getBilledUnitName(c)} @ ${currencySymbol}${unitRate} = ${currencySymbol}${lineTotal.toFixed(2)}`;
+    }).join('\n');
     const msg = `*TAX INVOICE / CASH MEMO*\n*${invoiceConfig.name}*\n${invoiceConfig.addr}\nPh: ${invoiceConfig.phone}\n${invoiceConfig.dl ? `DL: ${invoiceConfig.dl}\n` : ''}${invoiceConfig.gst ? `GSTIN: ${invoiceConfig.gst}\n` : ''}\n----------------------------------\n*Patient:* ${patientName || 'Customer'} (ID: ${formatPatientId(patientId)})\n*Doctor:* ${docSelect === 'CUSTOM' ? customDoc : docSelect}\n*Date:* ${new Date().toISOString().slice(0, 10)}\n----------------------------------\n*ITEMS BILLED:*\n${itemsSummary}\n----------------------------------\n*Sub-Total:* ${currencySymbol}${subtotal.toFixed(2)}\n*Discount (${safeDiscountPercent}%):* -${currencySymbol}${discountAmount.toFixed(2)}\n*GRAND TOTAL:* ${currencySymbol}${grandTotal.toFixed(2)}\n*Paid (${payMode}):* ${currencySymbol}${effectivePaid.toFixed(2)}\n${effectiveDue > 0 ? `*DUE BALANCE:* ${currencySymbol}${effectiveDue.toFixed(2)}\n` : ''}\n${invoiceConfig.terms}\n\nJoin WhatsApp Updates: ${invoiceConfig.waGroup}\n_Thank you for choosing ${invoiceConfig.name}!_`;
 
     const url = `https://api.whatsapp.com/send?phone=${formatted}&text=${encodeURIComponent(msg)}`;
@@ -909,25 +981,53 @@ export const POSTab: React.FC<POSTabProps> = ({
   };
 
   // Filter items list
-  const labStockItems = medicines.filter(m => m.isLabTest || m.itemType === 'lab_test');
-  const currentList = billingMode === 'med' ? medicines : [...labTests, ...labStockItems];
+  const labStockItems = useMemo(
+    () => medicines.filter(m => m.isLabTest || m.itemType === 'lab_test'),
+    [medicines]
+  );
+  const currentList = useMemo(
+    () => (billingMode === 'med' ? medicines : [...labTests, ...labStockItems]),
+    [billingMode, medicines, labTests, labStockItems]
+  );
   // Real doctor-specific groups actually present in stock — never a
   // hardcoded demo name. "General" is the default/unassigned bucket, not a
   // doctor group, so it's excluded from this filter's own options.
-  const availableDoctorGroups = Array.from(
-    new Set(medicines.map(m => m.group).filter((g): g is string => !!g && g !== 'General'))
-  ).sort();
-  const filteredItems = currentList.filter(item => {
+  const availableDoctorGroups = useMemo(
+    () =>
+      Array.from(new Set(medicines.map(m => m.group).filter((g): g is string => !!g && g !== 'General'))).sort(),
+    [medicines]
+  );
+  const searchableItems = useMemo(
+    () =>
+      currentList.map(item => ({
+        item,
+        name: item.name.toLowerCase(),
+        salt: item.salt?.toLowerCase() ?? '',
+        company: item.company?.toLowerCase() ?? '',
+      })),
+    [currentList]
+  );
+  const filteredItems = useMemo(() => {
     const q = searchQuery.toLowerCase();
-    const matchQuery =
-      item.name.toLowerCase().includes(q) ||
-      (item.salt && item.salt.toLowerCase().includes(q)) ||
-      (item.company && item.company.toLowerCase().includes(q));
-    const matchDoctorGroup =
-      doctorGroupFilter === 'all' ||
-      ('group' in item && item.group === doctorGroupFilter);
-    return matchQuery && matchDoctorGroup;
-  });
+    return searchableItems
+      .filter(({ item, name, salt, company }) => {
+        const matchQuery = name.includes(q) || salt.includes(q) || company.includes(q);
+        const matchDoctorGroup =
+          doctorGroupFilter === 'all' ||
+          ('group' in item && item.group === doctorGroupFilter);
+        return matchQuery && matchDoctorGroup;
+      })
+      .map(({ item }) => item);
+  }, [doctorGroupFilter, searchQuery, searchableItems]);
+  const itemListContentScrollTop = Math.max(0, itemListScrollTop - POS_ITEM_LIST_HEADER_HEIGHT);
+  const firstItemIndex = Math.max(
+    0,
+    Math.floor(itemListContentScrollTop / POS_ITEM_ROW_HEIGHT) - POS_ITEM_LIST_OVERSCAN
+  );
+  const lastItemIndex = Math.min(filteredItems.length, firstItemIndex + POS_ITEM_LIST_VISIBLE_COUNT);
+  const visibleItems = filteredItems.slice(firstItemIndex, lastItemIndex);
+  const topSpacerHeight = firstItemIndex * POS_ITEM_ROW_HEIGHT;
+  const bottomSpacerHeight = (filteredItems.length - lastItemIndex) * POS_ITEM_ROW_HEIGHT;
 
   return <>
     <div className="flex items-center gap-2 min-w-0 p-1.5 rounded-2xl bg-surface border border-border mb-3">
@@ -938,6 +1038,7 @@ export const POSTab: React.FC<POSTabProps> = ({
       >
         {billTabs.map((tab, index) => {
           const isActive = tab.id === activeBillId;
+          const billNumber = index + 1;
           const itemCount = isActive ? cart.length : tab.cart.length;
 
           return (
@@ -952,7 +1053,7 @@ export const POSTab: React.FC<POSTabProps> = ({
                 id={`pos-bill-tab-${tab.id}`}
                 aria-controls={`pos-bill-panel-${tab.id}`}
                 aria-selected={isActive}
-                aria-label={`Bill ${tab.id}, ${itemCount} ${itemCount === 1 ? 'item' : 'items'}`}
+                aria-label={`Bill ${billNumber}, ${itemCount} ${itemCount === 1 ? 'item' : 'items'}`}
                 tabIndex={isActive ? 0 : -1}
                 onClick={() => handleSwitchBill(tab.id)}
                 onKeyDown={event => handleBillTabKeyDown(event, index)}
@@ -963,7 +1064,7 @@ export const POSTab: React.FC<POSTabProps> = ({
                     : 'text-text-muted hover:text-text hover:bg-surface-elevated border border-transparent'
                 }`}
               >
-                <span>Bill {tab.id}</span>
+                <span>Bill {billNumber}</span>
                 <span className="rounded-full bg-bg/70 px-1.5 py-0.5 font-mono text-[10px]">
                   {itemCount}
                 </span>
@@ -972,8 +1073,8 @@ export const POSTab: React.FC<POSTabProps> = ({
                 type="button"
                 onClick={() => handleCloseBill(tab.id)}
                 disabled={isGeneratingBill}
-                aria-label={`Close Bill ${tab.id}`}
-                title={`Close Bill ${tab.id}`}
+                aria-label={`Close Bill ${billNumber}`}
+                title={`Close Bill ${billNumber}`}
                 className="w-6 h-6 flex shrink-0 items-center justify-center rounded-lg text-text-muted hover:text-rose-600 hover:bg-rose-500/15 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <X className="w-3.5 h-3.5" />
@@ -999,7 +1100,7 @@ export const POSTab: React.FC<POSTabProps> = ({
       role="tabpanel"
       aria-labelledby={`pos-bill-tab-${activeBillId}`}
       tabIndex={0}
-      className="grid grid-cols-1 lg:grid-cols-3 gap-5"
+      className="grid grid-cols-1 lg:grid-cols-3 lg:items-start gap-5"
     >
       {/* LEFT 2 COLS: PATIENT INFO & PRODUCT SELECTOR */}
       <div className="lg:col-span-2 space-y-5">
@@ -1229,7 +1330,10 @@ export const POSTab: React.FC<POSTabProps> = ({
               <button
                 id="bill-type-med"
                 type="button"
-                onClick={() => setBillingMode('med')}
+                onClick={() => {
+                  setBillingMode('med');
+                  resetItemListScroll();
+                }}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                   billingMode === 'med'
                     ? 'bg-primary text-primary-foreground shadow-md shadow-primary/30'
@@ -1241,7 +1345,10 @@ export const POSTab: React.FC<POSTabProps> = ({
               <button
                 id="bill-type-lab"
                 type="button"
-                onClick={() => setBillingMode('lab')}
+                onClick={() => {
+                  setBillingMode('lab');
+                  resetItemListScroll();
+                }}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                   billingMode === 'lab'
                     ? 'bg-primary text-primary-foreground shadow-md shadow-primary/30'
@@ -1253,12 +1360,15 @@ export const POSTab: React.FC<POSTabProps> = ({
             </div>
 
             {/* Filter & AI Search bar */}
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex flex-1 items-center gap-2 flex-wrap min-w-[260px]">
               {billingMode === 'med' && availableDoctorGroups.length > 0 && (
                 <select
                   id="pos-filter-group"
                   value={doctorGroupFilter}
-                  onChange={e => setDoctorGroupFilter(e.target.value)}
+                  onChange={e => {
+                    setDoctorGroupFilter(e.target.value);
+                    resetItemListScroll();
+                  }}
                   className="p-2 bg-surface border border-border rounded-xl text-xs text-text outline-none focus:border-primary"
                 >
                   <option value="all">All Medicines</option>
@@ -1270,17 +1380,17 @@ export const POSTab: React.FC<POSTabProps> = ({
                 </select>
               )}
 
-              <div className="relative">
+              <div className="relative flex-1 min-w-[260px] lg:min-w-[320px]">
                 <Search className="w-3.5 h-3.5 text-text-muted absolute left-3 top-3" />
                 <input
                   type="text"
                   id="pos-search-input"
                   value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
+                  onChange={e => handleSearchQueryChange(e.target.value)}
                   placeholder="Search brand, salt..."
-                  className="pl-9 pr-9 py-2 bg-surface border border-border rounded-xl text-xs w-48 sm:w-56 text-text placeholder:text-text-muted focus:bg-bg focus:border-primary focus:outline-hidden backdrop-blur-md"
+                  className="w-full pl-9 pr-9 py-2 bg-surface border border-border rounded-xl text-xs text-text placeholder:text-text-muted focus:bg-bg focus:border-primary focus:outline-hidden backdrop-blur-md"
                 />
-                <SearchClearButton value={searchQuery} onClear={() => setSearchQuery('')} />
+                <SearchClearButton value={searchQuery} onClear={() => handleSearchQueryChange('')} />
               </div>
 
               <button
@@ -1332,15 +1442,20 @@ export const POSTab: React.FC<POSTabProps> = ({
           />
 
           {/* Items Table */}
-          <div className="overflow-y-auto max-h-80 border border-border rounded-2xl bg-surface backdrop-blur-md">
-            <table className="w-full text-left border-collapse text-xs">
+          <div
+            ref={itemListRef}
+            onScroll={event => setItemListScrollTop(event.currentTarget.scrollTop)}
+            style={{ maxHeight: POS_ITEM_LIST_MAX_HEIGHT }}
+            className="overflow-auto border border-border rounded-2xl bg-surface backdrop-blur-md"
+          >
+            <table className="w-full min-w-[760px] table-fixed text-left border-collapse text-xs">
               <thead className="bg-bg text-[11px] font-semibold text-text-muted uppercase sticky top-0 backdrop-blur-md">
                 <tr>
-                  <th className="p-3">Item Name & Brand</th>
-                  <th className="p-3">Salt Composition</th>
-                  <th className="p-3">Stock & Rack</th>
-                  <th className="p-3 font-mono">MRP ({currencySymbol})</th>
-                  <th className="p-3 text-center">Actions</th>
+                  <th className="w-[25%] p-3">Item Name & Brand</th>
+                  <th className="w-[20%] p-3">Salt Composition</th>
+                  <th className="w-[20%] p-3">Stock & Rack</th>
+                  <th className="w-[12%] p-3 font-mono">MRP ({currencySymbol})</th>
+                  <th className="w-[23%] p-3 text-center">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -1359,96 +1474,119 @@ export const POSTab: React.FC<POSTabProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  filteredItems.map(item => {
-                    const isMed = 'tabsPerStrip' in item && item.tabsPerStrip > 1;
-                    const isLowStock = item.stock <= 5;
-                    const isExpiring = 'expiry' in item && item.expiry <= '2026-12';
+                  <>
+                    {topSpacerHeight > 0 && (
+                      <tr aria-hidden="true">
+                        <td colSpan={5} style={{ height: topSpacerHeight, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
+                    {visibleItems.map(item => {
+                      const isMed = 'tabsPerStrip' in item && item.tabsPerStrip > 1;
+                      const isLowStock = item.stock <= 5;
+                      const isExpiring = 'expiry' in item && item.expiry <= '2026-12';
 
-                    return (
-                      <tr key={item.id} className="hover:bg-surface transition text-text">
-                        <td className="p-3">
-                          <span className="font-bold text-text block">{item.name}</span>
-                          <span className="text-[10px] text-text-muted">
-                            {item.company} | {'pack' in item ? item.pack : 'Diagnostic Lab'}
-                          </span>
-                        </td>
-                        <td className="p-3">
-                          <span className="font-medium text-text-muted block">{item.salt}</span>
-                          {'group' in item && (
-                            <span className="text-[10px] text-primary font-semibold">
-                              {item.group}
+                      return (
+                        <tr
+                          key={item.id}
+                          style={{ height: POS_ITEM_ROW_HEIGHT }}
+                          className="hover:bg-surface transition text-text"
+                        >
+                          <td className="p-3">
+                            <span className="font-bold text-text block truncate" title={item.name}>
+                              {item.name}
                             </span>
-                          )}
-                        </td>
-                        <td className="p-3">
-                          <span
-                            className={`font-bold ${
-                              isLowStock ? 'text-rose-600 dark:text-rose-400' : 'text-text'
-                            }`}
-                          >
-                            {item.stock} Units
-                          </span>
-                          <span
-                            className={`block text-[10px] font-semibold ${
-                              item.stock > 0
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'text-rose-600 dark:text-rose-400'
-                            }`}
-                          >
-                            {item.stock > 0 ? 'In Stock' : 'Out of Stock'}
-                          </span>
-                          <span className="block text-[10px] text-text-muted">
-                            Rack: <b className="text-text">{item.rack}</b>
-                            {isExpiring && (
-                              <span className="text-amber-600 dark:text-amber-400 font-bold ml-1.5">
-                                • Exp: {'expiry' in item ? formatExpiryMonthYear(item.expiry) : ''}
+                            <span
+                              className="text-[10px] text-text-muted block truncate"
+                              title={`${item.company} | ${'pack' in item ? item.pack : 'Diagnostic Lab'}`}
+                            >
+                              {item.company} | {'pack' in item ? item.pack : 'Diagnostic Lab'}
+                            </span>
+                          </td>
+                          <td className="p-3">
+                            <span className="font-medium text-text-muted block truncate" title={item.salt}>
+                              {item.salt}
+                            </span>
+                            {'group' in item && (
+                              <span className="text-[10px] text-primary font-semibold block truncate" title={item.group}>
+                                {item.group}
                               </span>
                             )}
-                          </span>
-                        </td>
-                        <td className="p-3 font-bold font-mono text-text">
-                          {currencySymbol} {item.mrp.toFixed(2)}
-                        </td>
-                        <td className="p-3 text-center">
-                          <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() => handleAddToCart(item, 'strip', 1)}
-                              className="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-0.5 cursor-pointer backdrop-blur-sm"
+                          </td>
+                          <td className="p-3">
+                            <span
+                              className={`font-bold whitespace-nowrap ${
+                                isLowStock ? 'text-rose-600 dark:text-rose-400' : 'text-text'
+                              }`}
                             >
-                              <Plus className="w-3 h-3" /> Strip
-                            </button>
-                            {isMed && (
+                              {item.stock} Units
+                            </span>
+                            <span
+                              className={`block text-[10px] font-semibold whitespace-nowrap ${
+                                item.stock > 0
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-rose-600 dark:text-rose-400'
+                              }`}
+                            >
+                              {item.stock > 0 ? 'In Stock' : 'Out of Stock'}
+                            </span>
+                            <span className="block text-[10px] text-text-muted whitespace-nowrap">
+                              Rack: <b className="text-text">{item.rack}</b>
+                              {isExpiring && (
+                                <span className="text-amber-600 dark:text-amber-400 font-bold ml-1.5 whitespace-nowrap">
+                                  • Exp: {'expiry' in item ? formatExpiryMonthYear(item.expiry) : ''}
+                                </span>
+                              )}
+                            </span>
+                          </td>
+                          <td className="p-3 font-bold font-mono text-text whitespace-nowrap">
+                            {currencySymbol} {item.mrp.toFixed(2)}
+                          </td>
+                          <td className="p-3 text-center">
+                            <div className="flex items-center justify-center gap-1.5 flex-wrap">
                               <button
                                 type="button"
-                                onClick={() => handlePromptLoose(item as Medicine)}
-                                className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 px-2 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer backdrop-blur-sm"
+                                onClick={() => handleAddToCart(item, 'strip', 1)}
+                                className="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-0.5 cursor-pointer backdrop-blur-sm"
                               >
-                                + Loose
+                                <Plus className="w-3 h-3" /> Strip
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleAddToCart(item, 'return', 1)}
-                              className="bg-rose-500/20 hover:bg-rose-500/30 text-rose-700 dark:text-rose-300 border border-rose-500/40 px-1.5 py-1 rounded-lg text-[10px] font-semibold transition flex items-center gap-0.5 cursor-pointer backdrop-blur-sm"
-                            >
-                              <Undo2 className="w-3 h-3" /> Return
-                            </button>
-                            {medicines.some(m => m.id === item.id) && (
+                              {isMed && (
+                                <button
+                                  type="button"
+                                  onClick={() => handlePromptLoose(item as Medicine)}
+                                  className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 px-2 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer backdrop-blur-sm"
+                                >
+                                  + Loose
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => setBarcodeTargetId(item.id)}
-                                title={item.barcode ? 'View / print barcode' : 'Generate a barcode for this item'}
-                                className="bg-primary/10 hover:bg-primary/25 text-primary border border-primary/30 p-1 rounded-lg transition cursor-pointer backdrop-blur-sm"
+                                onClick={() => handleAddToCart(item, 'return', 1)}
+                                className="bg-rose-500/20 hover:bg-rose-500/30 text-rose-700 dark:text-rose-300 border border-rose-500/40 px-1.5 py-1 rounded-lg text-[10px] font-semibold transition flex items-center gap-0.5 cursor-pointer backdrop-blur-sm"
                               >
-                                <BarcodeIcon className="w-3 h-3" />
+                                <Undo2 className="w-3 h-3" /> Return
                               </button>
-                            )}
-                          </div>
-                        </td>
+                              {medicinesById.has(item.id) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setBarcodeTargetId(item.id)}
+                                  title={item.barcode ? 'View / print barcode' : 'Generate a barcode for this item'}
+                                  className="bg-primary/10 hover:bg-primary/25 text-primary border border-primary/30 p-1 rounded-lg transition cursor-pointer backdrop-blur-sm"
+                                >
+                                  <BarcodeIcon className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {bottomSpacerHeight > 0 && (
+                      <tr aria-hidden="true">
+                        <td colSpan={5} style={{ height: bottomSpacerHeight, padding: 0, border: 0 }} />
                       </tr>
-                    );
-                  })
+                    )}
+                  </>
                 )}
               </tbody>
             </table>
@@ -1457,111 +1595,116 @@ export const POSTab: React.FC<POSTabProps> = ({
       </div>
 
       {/* RIGHT COL: CART & PAYMENT PANEL */}
-      <div className="p-5 rounded-3xl bg-surface/90 backdrop-blur-2xl border border-border shadow-2xl flex flex-col justify-between min-h-[580px] text-text space-y-4">
-        <div className="space-y-4">
-          <div className="flex justify-between items-center pb-3 border-b border-border">
-            <h3 className="font-bold text-text text-base flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-                <Zap className="w-4 h-4" />
+      <div className="p-2 rounded-2xl bg-surface/90 backdrop-blur-2xl border border-border shadow-2xl flex flex-col min-h-0 lg:sticky lg:top-2 lg:max-h-[calc(100dvh-6rem)] text-text">
+        <div className="flex flex-col flex-1 min-h-0">
+          <div className="flex justify-between items-center pb-2 border-b border-border">
+            <h3 className="font-bold text-text text-sm flex items-center gap-2">
+              <div className="w-6 h-6 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+                <Zap className="w-3.5 h-3.5" />
               </div>
-              <span>Cart Items</span>
+              <span>Cart</span>
             </h3>
             <span
               id="cart-item-count"
-              className="bg-primary/20 border border-primary/30 text-primary text-xs px-3 py-0.5 rounded-full font-bold font-mono"
+              className="bg-primary/20 border border-primary/30 text-primary text-[11px] px-2 py-0.5 rounded-full font-bold font-mono"
             >
               {cart.length} {cart.length === 1 ? 'Item' : 'Items'}
             </span>
           </div>
 
-          {/* Cart item list */}
           <div
             id="cart-items-wrapper"
-            className="py-1 space-y-2 overflow-y-auto max-h-60 text-xs pr-1"
+            className="flex-1 min-h-0 overflow-y-auto py-0.5 space-y-0.5 text-xs pr-1"
           >
             {cart.length === 0 ? (
-              <div className="text-center py-10 text-text-muted space-y-2 border border-dashed border-border rounded-2xl bg-surface">
-                <PackagePlus className="w-8 h-8 mx-auto text-text-muted" />
+              <div className="text-center py-6 text-text-muted space-y-1 border border-dashed border-border rounded-xl bg-surface">
+                <PackagePlus className="w-7 h-7 mx-auto text-text-muted" />
                 <p className="font-medium text-text-muted">Your cart is empty</p>
-                <p className="text-[11px] text-text-muted">Click "+ Strip" or "+ Loose" to add medicines</p>
+                <p className="text-[10px] text-text-muted">Add a strip or loose tablets from search</p>
               </div>
             ) : (
-              cart.map((c) => {
+              cart.map(c => {
                 const itemPrice = Number(c.price ?? c.mrp ?? 0);
                 const itemQty = Number(c.qty ?? c.quantity ?? 1);
+                const editableQty = Math.abs(itemQty);
                 const rowTotal = Number((itemPrice * itemQty).toFixed(2));
-                const isReturn = rowTotal < 0;
+                const isReturn = c.unitType === 'return' || rowTotal < 0;
+                const packCount = Number(c.tabsPerStrip) || 1;
+                const isPack = c.unitType === 'strip' || c.unitType === 'return';
+                const unitLabel = editableQty === 1 ? 'strip' : 'strips';
+                const quantityDetail = packCount > 1 && isPack
+                  ? `${editableQty} ${unitLabel} · ${editableQty * packCount} tablets`
+                  : c.unitType === 'loose'
+                    ? `${editableQty} tablets`
+                    : `${editableQty} ${editableQty === 1 ? 'unit' : 'units'}`;
 
                 return (
                   <div
                     key={c.cartId}
-                    className="p-3 rounded-2xl bg-surface border border-border backdrop-blur-md space-y-2"
+                    className="flex min-h-9 items-center gap-1.5 px-2 py-0.5 rounded-lg bg-surface border border-border"
                   >
-                    <div className="flex justify-between items-start">
-                      <div className="space-y-0.5">
-                        <p className={`font-semibold text-xs ${isReturn ? 'text-rose-600 dark:text-rose-400' : 'text-text'}`}>
-                          {c.name}
-                        </p>
-                        <div className="flex items-center gap-2 text-[10px] text-text-muted font-mono">
-                          <span>Unit: {currencySymbol} {Math.abs(itemPrice).toFixed(2)}</span>
-                          {c.batch && <span>• B: {c.batch}</span>}
-                          {c.rack && <span>• {c.rack}</span>}
-                        </div>
-                      </div>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={`truncate font-semibold leading-tight ${isReturn ? 'text-rose-600 dark:text-rose-400' : 'text-text'}`}
+                        title={c.name}
+                      >
+                        {c.name}
+                      </p>
+                      <p className="truncate text-[10px] leading-tight text-text-muted">
+                        {quantityDetail}
+                        {c.batch && <span> · B: {c.batch}</span>}
+                        {c.rack && <span> · {c.rack}</span>}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-0.5">
                       <button
                         type="button"
-                        onClick={() => handleRemoveItem(c.cartId)}
-                        className="text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 p-1 rounded-lg hover:bg-rose-500/20 transition cursor-pointer"
-                        title="Remove Item"
+                        onClick={() => handleUpdateQty(c.cartId, editableQty - 1)}
+                        aria-label={`Decrease ${c.name} quantity`}
+                        className="w-6 h-6 rounded-md bg-bg hover:bg-border text-text flex items-center justify-center transition cursor-pointer"
+                        title="Decrease quantity"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <input
+                        type="number"
+                        min="1"
+                        value={editableQty}
+                        aria-label={`${c.name} quantity`}
+                        onChange={e => {
+                          const val = parseInt(e.target.value, 10);
+                          handleUpdateQty(c.cartId, isNaN(val) ? 1 : val);
+                        }}
+                        className="w-9 text-center px-0.5 py-1 bg-surface border border-border rounded-md text-text font-mono font-bold text-[11px] outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateQty(c.cartId, editableQty + 1)}
+                        aria-label={`Increase ${c.name} quantity`}
+                        className="w-6 h-6 rounded-md bg-bg hover:bg-border text-text flex items-center justify-center transition cursor-pointer"
+                        title="Increase quantity"
+                      >
+                        <Plus className="w-3 h-3" />
                       </button>
                     </div>
 
-                    {/* Quantity Selector & Row Total */}
-                    <div className="flex justify-between items-center pt-1 border-t border-border">
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateQty(c.cartId, itemQty - 1)}
-                          className="w-6 h-6 rounded-lg bg-bg hover:bg-border text-text flex items-center justify-center font-bold text-xs transition cursor-pointer"
-                          title="Decrease quantity"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <input
-                          type="number"
-                          min="1"
-                          value={itemQty}
-                          onChange={e => {
-                            const val = parseInt(e.target.value, 10);
-                            handleUpdateQty(c.cartId, isNaN(val) ? 1 : val);
-                          }}
-                          className="w-12 text-center p-1 bg-surface border border-border rounded-lg text-text font-mono font-bold text-xs outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateQty(c.cartId, itemQty + 1)}
-                          className="w-6 h-6 rounded-lg bg-bg hover:bg-border text-text flex items-center justify-center font-bold text-xs transition cursor-pointer"
-                          title="Increase quantity"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                        <span className="text-[10px] text-text-muted uppercase font-mono ml-1">
-                          {c.unitType || 'Strip'}
-                        </span>
-                      </div>
-
-                      <div className="text-right">
-                        <span
-                          className={`font-bold font-mono text-xs ${
-                            isReturn ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
-                          }`}
-                        >
-                          {currencySymbol} {rowTotal.toFixed(2)}
-                        </span>
-                      </div>
-                    </div>
+                    <span
+                      className={`w-[4.5rem] shrink-0 text-right font-bold font-mono text-[11px] ${
+                        isReturn ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {currencySymbol}{rowTotal.toFixed(2)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveItem(c.cartId)}
+                      aria-label={`Remove ${c.name} from cart`}
+                      className="w-6 h-6 shrink-0 text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 rounded-md flex items-center justify-center transition cursor-pointer"
+                      title="Remove item"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 );
               })
@@ -1570,33 +1713,21 @@ export const POSTab: React.FC<POSTabProps> = ({
         </div>
 
         {/* Totals, Discounts & Payment section */}
-        <div className="border-t border-border pt-3 space-y-3 text-xs">
-          {/* Subtotal */}
-          <div className="flex justify-between items-center text-text-muted">
-            <span className="font-medium">Sub-Total:</span>
-            <span className="font-bold font-mono text-text text-sm">{currencySymbol} {subtotal.toFixed(2)}</span>
+        <div className="border-t border-border pt-2 space-y-1.5 text-xs shrink-0">
+          <div className="flex justify-between items-center text-[11px] text-text-muted">
+            <span className="font-medium">Subtotal</span>
+            <span className="font-bold font-mono text-text">{currencySymbol} {subtotal.toFixed(2)}</span>
           </div>
 
-          {/* Discount Selector */}
-          <div className="p-2.5 rounded-2xl bg-surface border border-border space-y-2">
-            <div className="flex justify-between items-center">
-              <span className="text-text-muted flex items-center gap-1 font-medium">
-                <Percent className="w-3.5 h-3.5 text-primary" />
-                <span>Discount:</span>
-              </span>
-              <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
-                - {currencySymbol} {discountAmount.toFixed(2)}
-              </span>
-            </div>
-
-            {/* Quick discount buttons & manual input */}
-            <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center justify-between gap-1 rounded-lg bg-surface px-1.5 py-1">
+            <div className="flex items-center gap-1 flex-wrap">
+              <Percent className="w-3 h-3 text-primary" />
               {[0, 5, 10, 15, 20].map(pct => (
                 <button
                   key={pct}
                   type="button"
                   onClick={() => setDiscountPercent(pct)}
-                  className={`px-2 py-1 rounded-lg font-mono text-[11px] font-bold transition cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold transition cursor-pointer ${
                     safeDiscountPercent === pct
                       ? 'bg-primary text-primary-foreground'
                       : 'bg-surface hover:bg-bg text-text-muted border border-border'
@@ -1605,7 +1736,7 @@ export const POSTab: React.FC<POSTabProps> = ({
                   {pct}%
                 </button>
               ))}
-              <div className="flex items-center gap-1 ml-auto">
+              <div className="flex items-center gap-0.5">
                 <input
                   type="number"
                   min="0"
@@ -1613,64 +1744,58 @@ export const POSTab: React.FC<POSTabProps> = ({
                   value={discountPercent}
                   onChange={e => setDiscountPercent(parseFloat(e.target.value) || 0)}
                   placeholder="Custom %"
-                  className="w-16 p-1 bg-surface border border-primary/50 rounded-lg text-xs font-bold font-mono text-center text-text outline-none"
+                  aria-label="Custom discount percentage"
+                  className="w-10 p-1 bg-bg border border-border rounded-md text-[10px] font-bold font-mono text-center text-text outline-none"
                 />
-                <span className="text-text-muted font-bold">%</span>
+                <span className="text-text-muted font-bold text-[10px]">%</span>
               </div>
             </div>
+            <span className="shrink-0 font-mono font-bold text-[10px] text-amber-600 dark:text-amber-400">
+              -{currencySymbol}{discountAmount.toFixed(2)}
+            </span>
           </div>
 
-          {/* Grand Total Box */}
-          <div className="flex justify-between items-center bg-primary/12 p-3.5 rounded-2xl border border-primary/30 backdrop-blur-md">
-            <span className="font-extrabold text-text text-xs uppercase tracking-wide">
-              Grand Total:
-            </span>
+          <div className="flex justify-between items-center bg-primary/12 px-2.5 py-1.5 rounded-xl border border-primary/30">
+            <span className="font-extrabold text-text text-[11px] uppercase tracking-wide">Grand Total</span>
             <span
               id="pos-grandtotal"
-              className="font-black text-success text-xl font-mono"
+              className="font-black text-success text-lg font-mono"
             >
               {currencySymbol} {grandTotal.toFixed(2)}
             </span>
           </div>
 
-          {/* Payment Mode Selector */}
-          <div>
-            <label className="font-medium text-text-muted block mb-1 text-xs">
-              Payment Mode
-            </label>
-            <div className="space-y-1.5">
-              <select
-                id="pos-pay-mode"
-                value={payMode}
-                onChange={e => handlePayModeChange(e.target.value)}
-                className="w-full p-2.5 bg-surface border border-border rounded-xl text-xs font-medium text-text outline-none focus:border-primary"
-              >
-                <option value="Cash">Cash</option>
-                <option value="PhonePe">PhonePe / UPI</option>
-                <option value="Card">Debit / Credit Card</option>
-                <option value="Due">Full Due</option>
-                <option value="Partial">Partial Cash + Partial Due</option>
-                <option value="PartialOnline">Partial Cash + Partial Online</option>
-                <option value="CUSTOM">Custom Payment Mode</option>
-              </select>
+          <select
+            id="pos-pay-mode"
+            aria-label="Payment mode"
+            value={payMode}
+            onChange={e => handlePayModeChange(e.target.value)}
+            className="w-full p-1.5 bg-surface border border-border rounded-lg text-[11px] font-medium text-text outline-none focus:border-primary"
+          >
+            <option value="Cash">Cash</option>
+            <option value="PhonePe">PhonePe / UPI</option>
+            <option value="Card">Debit / Credit Card</option>
+            <option value="Due">Full Due</option>
+            <option value="Partial">Partial Cash + Partial Due</option>
+            <option value="PartialOnline">Partial Cash + Partial Online</option>
+            <option value="CUSTOM">Custom Payment Mode</option>
+          </select>
 
-              {payMode === 'CUSTOM' && (
-                <input
-                  type="text"
-                  id="pos-custom-pay-mode"
-                  value={customPayMode}
-                  onChange={e => setCustomPayMode(e.target.value)}
-                  placeholder="Type payment mode..."
-                  className="w-full p-2.5 bg-surface border border-primary/50 rounded-xl text-xs text-text outline-none"
-                />
-              )}
-            </div>
-          </div>
+          {payMode === 'CUSTOM' && (
+            <input
+              type="text"
+              id="pos-custom-pay-mode"
+              value={customPayMode}
+              onChange={e => setCustomPayMode(e.target.value)}
+              placeholder="Type payment mode..."
+              className="w-full p-1.5 bg-surface border border-primary/50 rounded-lg text-[11px] text-text outline-none"
+            />
+          )}
 
           {/* Paid & Due Breakdown */}
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-1.5">
             <div>
-              <label className="block text-[10px] text-emerald-600 dark:text-emerald-400 font-bold mb-1">Paid</label>
+              <label className="block text-[9px] text-emerald-600 dark:text-emerald-400 font-bold mb-0.5">Paid</label>
               <input
                 type="number"
                 id="pos-paid-amt"
@@ -1679,18 +1804,18 @@ export const POSTab: React.FC<POSTabProps> = ({
                   setPaidAmt(e.target.value === '' ? '' : parseFloat(e.target.value) || 0)
                 }
                 placeholder={grandTotal.toFixed(2)}
-                className="w-full p-2 bg-surface border border-border rounded-xl text-xs font-bold font-mono text-text placeholder:text-text-muted outline-none focus:border-emerald-400"
+                className="w-full p-1.5 bg-surface border border-border rounded-lg text-[11px] font-bold font-mono text-text placeholder:text-text-muted outline-none focus:border-emerald-400"
               />
             </div>
 
             <div>
-              <label className="block text-[10px] text-rose-600 dark:text-rose-400 font-bold mb-1">Due</label>
+              <label className="block text-[9px] text-rose-600 dark:text-rose-400 font-bold mb-0.5">Due</label>
               <input
                 type="text"
                 id="pos-due-amt"
                 readOnly
                 value={`${currencySymbol} ${effectiveDue.toFixed(2)}`}
-                className={`w-full p-2 border font-bold rounded-xl text-xs font-mono outline-none ${
+                className={`w-full p-1.5 border font-bold rounded-lg text-[11px] font-mono outline-none ${
                   effectiveDue > 0
                     ? 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
                     : 'bg-surface border-border text-text-muted'
@@ -1701,7 +1826,7 @@ export const POSTab: React.FC<POSTabProps> = ({
 
           {/* SUCCESS MESSAGE IF INVOICE GENERATED */}
           {checkoutSuccessMsg && (
-            <div className="p-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center justify-between gap-2">
+            <div className="p-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-[10px] flex items-center justify-between gap-2">
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span>{checkoutSuccessMsg}</span>
@@ -1719,30 +1844,197 @@ export const POSTab: React.FC<POSTabProps> = ({
           )}
 
           {/* ACTION BUTTONS: PRINT PDF & WHATSAPP BILL */}
-          <div className="space-y-2 pt-1">
+          <div className="grid grid-cols-2 gap-1.5 pt-0.5">
             <button
-              id="btn-checkout-print"
+              id="btn-review-bill"
               type="button"
-              onClick={handleGenerateBill}
-              className="w-full btn text-primary-foreground bg-success border border-success hover:brightness-105 py-3 rounded-2xl text-xs shadow-lg"
+              onClick={handleOpenBillPreview}
+              className="w-full btn text-primary-foreground bg-success border border-success hover:brightness-105 py-2 rounded-xl text-[10px] shadow-lg"
             >
-              <Printer className="w-4 h-4" />
-              <span>Generate Bill & Print PDF</span>
+              <FileText className="w-3.5 h-3.5" />
+              <span>View Bill</span>
             </button>
 
             <button
               id="btn-whatsapp-bill"
               type="button"
               onClick={handleSendWhatsAppBill}
-              className="w-full bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-semibold py-2.5 rounded-2xl text-xs transition flex items-center justify-center gap-2 cursor-pointer backdrop-blur-md"
+              aria-label="Send WhatsApp receipt"
+              className="w-full bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-semibold py-2 rounded-xl text-[10px] transition flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Send className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>Send WhatsApp Receipt</span>
+              <Send className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+              <span>WhatsApp Receipt</span>
             </button>
           </div>
         </div>
       </div>
     </div>
+    {isBillPreviewOpen && (
+      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--color-overlay)] backdrop-blur-sm p-3 sm:p-5">
+        <section
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pos-bill-preview-title"
+          tabIndex={-1}
+          className="flex w-full max-w-7xl max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-2xl border border-border bg-surface text-text shadow-2xl"
+        >
+          <header className="flex items-start justify-between gap-4 border-b border-border px-4 py-3 sm:px-6">
+            <div>
+              <h2 id="pos-bill-preview-title" className="text-base font-bold sm:text-lg">
+                Review Bill Before Checkout
+              </h2>
+              <p className="mt-1 text-xs text-text-muted">
+                Check every item, batch, expiry and price. Nothing is billed until you confirm.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsBillPreviewOpen(false)}
+              aria-label="Close bill review"
+              title="Close bill review"
+              className="rounded-lg p-1.5 text-text-muted transition hover:bg-surface-elevated hover:text-text"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </header>
+
+          <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4 sm:p-6">
+            <div className="grid gap-3 rounded-xl border border-border bg-bg/50 p-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <span className="block text-[10px] font-semibold uppercase text-text-muted">Customer</span>
+                <span className="font-semibold">{patientName.trim() || 'Counter Customer'}</span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase text-text-muted">Patient ID / Phone</span>
+                <span className="font-semibold">{formatPatientId(patientId)} · {phone.trim() || '—'}</span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase text-text-muted">Doctor Reference</span>
+                <span className="font-semibold">{docSelect === 'CUSTOM' ? customDoc.trim() || 'Other Doctor' : docSelect}</span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase text-text-muted">Payment</span>
+                <span className="font-semibold">
+                  {payMode === 'CUSTOM' ? customPayMode.trim() || 'Other' : payMode}
+                  {` · Paid ${currencySymbol}${effectivePaid.toFixed(2)}`}
+                </span>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-border">
+              <table className="w-full min-w-[900px] border-collapse text-left text-xs">
+                <thead className="sticky top-0 bg-bg text-[10px] uppercase text-text-muted">
+                  <tr>
+                    <th className="p-2.5">Medicine / Item</th>
+                    <th className="p-2.5 text-right">Qty</th>
+                    <th className="p-2.5">Batch</th>
+                    <th className="p-2.5">Expiry</th>
+                    <th className="p-2.5 text-right">MRP / Pack</th>
+                    <th className="p-2.5 text-right">GST</th>
+                    <th className="p-2.5 text-right">Dis %</th>
+                    <th className="p-2.5 text-right">Rate / Unit</th>
+                    <th className="p-2.5 text-right">Net Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {cart.map(item => {
+                    const line = getBilledInvoiceItem(item);
+                    const lineDiscount = Number((line.total * safeDiscountPercent / 100).toFixed(2));
+                    const netAmount = Number((line.total - lineDiscount).toFixed(2));
+                    const itemId = item.itemId || item.medicineId || item.id || '';
+                    const isMedicineItem = medicinesById.has(itemId);
+                    const tabsPerStrip = Math.max(1, Number(item.tabsPerStrip) || 1);
+                    const mrp = Number(item.mrp ?? item.price ?? 0);
+
+                    return (
+                      <tr key={item.cartId} className="bg-surface hover:bg-surface-elevated/60">
+                        <td className="p-2.5">
+                          <span className="block max-w-[20rem] truncate font-semibold" title={item.name}>
+                            {item.name}
+                          </span>
+                          {item.hsn && (
+                            <span className="mt-0.5 block text-[10px] text-text-muted">HSN: {item.hsn}</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap p-2.5 text-right font-mono font-semibold">
+                          {line.qty} {getBilledUnitName(item)}
+                        </td>
+                        <td className="whitespace-nowrap p-2.5 font-mono">{isMedicineItem ? item.batch || '—' : '—'}</td>
+                        <td className="whitespace-nowrap p-2.5">
+                          {isMedicineItem && item.expiry ? formatExpiryMonthYear(item.expiry) : '—'}
+                        </td>
+                        <td className="whitespace-nowrap p-2.5 text-right font-mono">
+                          {currencySymbol}{mrp.toFixed(2)}
+                          {isMedicineItem && tabsPerStrip > 1 && <span className="ml-1 text-text-muted">/ strip</span>}
+                        </td>
+                        <td className="whitespace-nowrap p-2.5 text-right">{Number(item.gst) ? `${item.gst}%` : '—'}</td>
+                        <td className="whitespace-nowrap p-2.5 text-right">{safeDiscountPercent}%</td>
+                        <td className="whitespace-nowrap p-2.5 text-right font-mono">
+                          {currencySymbol}{formatInvoiceItemRate(line)}
+                          {getBilledUnitName(item) === 'tablets' && <span className="ml-1 text-text-muted">/ tab</span>}
+                        </td>
+                        <td className={`whitespace-nowrap p-2.5 text-right font-mono font-bold ${netAmount < 0 ? 'text-rose-600 dark:text-rose-400' : ''}`}>
+                          {currencySymbol}{netAmount.toFixed(2)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid gap-4 rounded-xl border border-border bg-bg/50 p-3 sm:grid-cols-2">
+              <div className="space-y-1 text-xs">
+                <div className="flex justify-between gap-4">
+                  <span className="text-text-muted">Subtotal</span>
+                  <span className="font-mono font-semibold">{currencySymbol}{subtotal.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <span className="text-text-muted">Discount ({safeDiscountPercent}%)</span>
+                  <span className="font-mono font-semibold">−{currencySymbol}{discountAmount.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between gap-4 border-t border-border pt-1.5 text-sm font-bold">
+                  <span>Grand Total</span>
+                  <span className="font-mono text-success">{currencySymbol}{grandTotal.toFixed(2)}</span>
+                </div>
+              </div>
+              <div className="space-y-1 text-xs">
+                <div className="flex justify-between gap-4">
+                  <span className="text-text-muted">Paid</span>
+                  <span className="font-mono font-semibold">{currencySymbol}{effectivePaid.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <span className="text-text-muted">Due</span>
+                  <span className={`font-mono font-semibold ${effectiveDue > 0 ? 'text-rose-600 dark:text-rose-400' : ''}`}>
+                    {currencySymbol}{effectiveDue.toFixed(2)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <footer className="flex flex-col-reverse gap-2 border-t border-border bg-surface px-4 py-3 sm:flex-row sm:justify-end sm:px-6">
+            <button
+              type="button"
+              onClick={() => setIsBillPreviewOpen(false)}
+              className="rounded-xl border border-border px-4 py-2 text-xs font-semibold text-text transition hover:bg-surface-elevated"
+            >
+              Back to Cart
+            </button>
+            <button
+              id="btn-confirm-generate-bill"
+              type="button"
+              onClick={() => void handleGenerateBill()}
+              disabled={isGeneratingBill}
+              className="flex items-center justify-center gap-2 rounded-xl border border-success bg-success px-4 py-2 text-xs font-bold text-primary-foreground transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Printer className="h-4 w-4" />
+              Generate &amp; Print Bill
+            </button>
+          </footer>
+        </section>
+      </div>
+    )}
     {billTabs
       .filter(tab => tab.id !== activeBillId)
       .map(tab => (

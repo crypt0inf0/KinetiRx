@@ -1,6 +1,7 @@
 import { InvoiceConfig, InvoicePrintData, SalesRecord } from '../types';
 import { formatPatientId } from './patientUtils';
 import { getCurrencySymbol } from './currency';
+import { formatInvoiceItemRate } from './receiptPrint';
 
 export function exportToCSV(filename: string, headers: string[], rows: (string | number | undefined)[][]) {
   // UTF-8 BOM so Excel automatically recognizes unicode / Indian currency and Bengali characters
@@ -66,7 +67,7 @@ export function exportInvoicesHTML(
           <tr>
             <td>${item.name}</td>
             <td style="text-align:center;">${item.qty}</td>
-            <td style="text-align:right;">${currencySymbol}${Number(item.price).toFixed(2)}</td>
+            <td style="text-align:right;">${currencySymbol}${formatInvoiceItemRate(item)}</td>
             <td style="text-align:right; font-weight:bold;">${currencySymbol}${Number(item.total).toFixed(2)}</td>
           </tr>
         `

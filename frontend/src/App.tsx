@@ -971,7 +971,7 @@ export function App() {
 
         {/* Dynamic Scrollable Body Area */}
         <main className="flex-1 overflow-y-auto p-4 md:p-6 bg-transparent">
-          <div className="max-w-7xl mx-auto space-y-5">
+          <div className="w-full space-y-5">
             {/* 1. DASHBOARD OVERVIEW */}
             {currentTab === 'dashboard' && (
               <DashboardTab

@@ -405,7 +405,7 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
   };
 
   return (
-    <div className="space-y-6 text-text max-w-6xl mx-auto pb-12">
+    <div className="w-full space-y-6 text-text pb-12">
       {onNavigateToSettings && (
         <button
           type="button"

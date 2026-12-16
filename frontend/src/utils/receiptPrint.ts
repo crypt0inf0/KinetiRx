@@ -18,6 +18,14 @@ function moneyFor(currencySymbol: string) {
   return (n: number): string => `${currencySymbol} ${n.toFixed(2)}`;
 }
 
+export function formatInvoiceItemRate(item: InvoicePrintData['items'][number]): string {
+  const rate = Math.abs(item.price);
+  const roundedLineTotal = Number((item.qty * Number(rate.toFixed(2))).toFixed(2));
+  return roundedLineTotal === Number(item.total.toFixed(2))
+    ? rate.toFixed(2)
+    : rate.toFixed(4);
+}
+
 // Thermal receipts (58mm / 80mm) — self-contained HTML, no dependency on the
 // app's Tailwind stylesheet. Modeled on nodedr-pos's proven zero-setup
 // pattern: @page{size:<width>mm auto; margin:0}, box-sizing:border-box, and a
@@ -37,7 +45,7 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
         <td colspan="3" style="padding-top:3px;">${esc(it.name)}</td>
       </tr>
       <tr>
-        <td style="color:#333;">${it.qty} x ${it.price.toFixed(2)}</td>
+        <td style="color:#333;">${it.qty} x ${formatInvoiceItemRate(it)}</td>
         <td></td>
         <td style="text-align:right;font-weight:700;">${it.total.toFixed(2)}</td>
       </tr>`
@@ -124,7 +132,7 @@ function buildA4Html(config: InvoiceConfig, invoice: InvoicePrintData): string {
         <td class="c">${idx + 1}</td>
         <td class="b">${esc(it.name)}</td>
         <td class="c">${it.qty}</td>
-        <td class="r">${currencySymbol} ${Math.abs(it.price).toFixed(2)}</td>
+        <td class="r">${currencySymbol} ${formatInvoiceItemRate(it)}</td>
         <td class="r b">${currencySymbol} ${it.total.toFixed(2)}</td>
       </tr>`
     )
