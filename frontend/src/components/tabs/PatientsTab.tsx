@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Coins,
   Download,
@@ -26,6 +26,7 @@ import { EditPatientModal } from '../modals/EditPatientModal';
 import { ScanPatientIdModal } from '../modals/ScanPatientIdModal';
 import { formatPatientId, stripPatientIdPrefix } from '../../utils/patientUtils';
 import { SearchClearButton } from '../SearchClearButton';
+import { useVirtualizedRows } from '../../hooks/useVirtualizedRows';
 
 interface PatientsTabProps {
   invoiceConfig?: InvoiceConfig;
@@ -53,24 +54,49 @@ export const PatientsTab: React.FC<PatientsTabProps> = ({
   const [patientToEdit, setPatientToEdit] = useState<PatientRecord | null>(null);
   const [filterDueOnly, setFilterDueOnly] = useState(false);
 
-  const filtered = patients.filter(p => {
-    const q = search.toLowerCase();
-    const matchesSearch =
-      !search ||
-      p.name.toLowerCase().includes(q) ||
-      stripPatientIdPrefix(p.id).toLowerCase().includes(stripPatientIdPrefix(search).toLowerCase()) ||
-      p.phone.includes(search) ||
-      (p.addr && p.addr.toLowerCase().includes(q)) ||
-      (p.doc && p.doc.toLowerCase().includes(q));
-
-    const matchesDue = !filterDueOnly || p.totalDue > 0;
-
-    return matchesSearch && matchesDue;
+  const patientSearchIndex = useMemo(
+    () =>
+      patients.map(patient => ({
+        patient,
+        name: patient.name.toLowerCase(),
+        id: stripPatientIdPrefix(patient.id).toLowerCase(),
+        phone: patient.phone,
+        address: (patient.addr || '').toLowerCase(),
+        doctor: (patient.doc || '').toLowerCase(),
+      })),
+    [patients]
+  );
+  const filtered = useMemo(() => {
+    const query = search.toLowerCase();
+    const patientIdQuery = stripPatientIdPrefix(search).toLowerCase();
+    return patientSearchIndex
+      .filter(({ patient, name, id, phone, address, doctor }) => {
+        const matchesSearch =
+          !search ||
+          name.includes(query) ||
+          id.includes(patientIdQuery) ||
+          phone.includes(search) ||
+          address.includes(query) ||
+          doctor.includes(query);
+        return matchesSearch && (!filterDueOnly || patient.totalDue > 0);
+      })
+      .map(({ patient }) => patient);
+  }, [filterDueOnly, patientSearchIndex, search]);
+  const virtualRows = useVirtualizedRows<PatientRecord>(filtered, {
+    rowHeight: 84,
+    maxHeight: 640,
+    headerHeight: 46,
   });
 
-  const totalPatientsCount = patients.length;
-  const totalDuesSum = patients.reduce((sum, p) => sum + (p.totalDue || 0), 0);
-  const patientsWithDueCount = patients.filter(p => (p.totalDue || 0) > 0).length;
+  const patientMetrics = useMemo(
+    () => ({
+      totalPatientsCount: patients.length,
+      totalDuesSum: patients.reduce((sum, patient) => sum + (patient.totalDue || 0), 0),
+      patientsWithDueCount: patients.filter(patient => (patient.totalDue || 0) > 0).length,
+    }),
+    [patients]
+  );
+  const { totalPatientsCount, totalDuesSum, patientsWithDueCount } = patientMetrics;
 
   const handleSendWhatsAppGroupInvite = (p: PatientRecord) => {
     const formatted = formatWhatsAppPhone(p.phone);
@@ -224,7 +250,12 @@ export const PatientsTab: React.FC<PatientsTabProps> = ({
 
       {/* 4. PATIENT PROFILES TABLE */}
       <div className="glass-panel rounded-3xl overflow-hidden text-xs text-text">
-        <div className="overflow-x-auto">
+        <div
+          ref={virtualRows.containerRef}
+          onScroll={virtualRows.onScroll}
+          style={{ maxHeight: virtualRows.maxHeight }}
+          className="overflow-auto"
+        >
           <table className="w-full text-left border-collapse">
             <thead className="bg-surface-elevated border-b border-border text-[11px] font-bold text-text-muted uppercase backdrop-blur-md">
               <tr>
@@ -246,8 +277,14 @@ export const PatientsTab: React.FC<PatientsTabProps> = ({
                   </td>
                 </tr>
               ) : (
-                filtered.map(p => (
-                  <tr key={p.id} className="hover:bg-bg transition group">
+                <>
+                  {virtualRows.topSpacerHeight > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={8} style={{ height: virtualRows.topSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {virtualRows.visibleItems.map(p => (
+                  <tr key={p.id} style={{ height: virtualRows.rowHeight }} className="hover:bg-bg transition group">
                     <td className="p-3.5 font-mono font-bold text-primary">
                       <span className="bg-primary/12 border border-primary/30 px-2 py-0.5 rounded-md">
                         {formatPatientId(p.id)}
@@ -268,7 +305,9 @@ export const PatientsTab: React.FC<PatientsTabProps> = ({
                     <td className="p-3.5 text-text-muted">
                       <div className="flex items-center gap-1.5">
                         <MapPin className="w-3.5 h-3.5 text-text-muted shrink-0" />
-                        <span>{p.addr || p.address || 'Local Area'}</span>
+                        <span className="max-w-[14rem] truncate" title={p.addr || p.address || 'Local Area'}>
+                          {p.addr || p.address || 'Local Area'}
+                        </span>
                       </div>
                     </td>
                     <td className="p-3.5 font-medium text-text">
@@ -316,7 +355,13 @@ export const PatientsTab: React.FC<PatientsTabProps> = ({
                       </div>
                     </td>
                   </tr>
-                ))
+                  ))}
+                  {virtualRows.bottomSpacerHeight > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={8} style={{ height: virtualRows.bottomSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                </>
               )}
             </tbody>
           </table>

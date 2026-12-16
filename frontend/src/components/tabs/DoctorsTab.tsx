@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { MapPin, Pencil, Phone, Plus, Search, Stethoscope, Trash2, UserRound, X } from 'lucide-react';
 import { DoctorProfile } from '../../types';
 import { SearchClearButton } from '../SearchClearButton';
@@ -82,12 +82,29 @@ export const DoctorsTab: React.FC<DoctorsTabProps> = ({ doctors, setDoctors, can
     setDoctors(previous => previous.filter(item => item.id !== doctor.id));
   };
 
-  const filtered = doctors.filter(doctor =>
-    [doctor.name, doctor.qualification, doctor.specialty, doctor.phone, doctor.clinic, doctor.address]
-      .join(' ')
-      .toLowerCase()
-      .includes(search.toLowerCase())
+  const doctorSearchIndex = useMemo(
+    () =>
+      doctors.map(doctor => ({
+        doctor,
+        searchText: [
+          doctor.name,
+          doctor.qualification,
+          doctor.specialty,
+          doctor.phone,
+          doctor.clinic,
+          doctor.address,
+        ]
+          .join(' ')
+          .toLowerCase(),
+      })),
+    [doctors]
   );
+  const filtered = useMemo(() => {
+    const query = search.toLowerCase();
+    return doctorSearchIndex
+      .filter(({ searchText }) => searchText.includes(query))
+      .map(({ doctor }) => doctor);
+  }, [doctorSearchIndex, search]);
 
   const updateField = (field: keyof DoctorProfile, value: string) => {
     setForm(previous => ({ ...previous, [field]: value }));

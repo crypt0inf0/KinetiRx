@@ -92,20 +92,35 @@ export const MedicineOrdersTab: React.FC<MedicineOrdersTabProps> = ({
     );
   };
 
-  const filteredOrders = neededMeds.filter(n => {
-    const q = search.toLowerCase();
-    const matchesSearch =
-      !search ||
-      n.med.toLowerCase().includes(q) ||
-      n.name.toLowerCase().includes(q) ||
-      (n.patientId && stripPatientIdPrefix(n.patientId).toLowerCase().includes(stripPatientIdPrefix(search).toLowerCase())) ||
-      n.phone.includes(search) ||
-      n.dist.toLowerCase().includes(q);
-
-    const matchesStatus = statusFilter === 'all' || n.status === statusFilter;
-
-    return matchesSearch && matchesStatus;
-  });
+  const orderSearchIndex = useMemo(
+    () =>
+      neededMeds.map(order => ({
+        order,
+        medicine: order.med.toLowerCase(),
+        name: order.name.toLowerCase(),
+        patientId: order.patientId ? stripPatientIdPrefix(order.patientId).toLowerCase() : '',
+        phone: order.phone,
+        distributor: order.dist.toLowerCase(),
+      })),
+    [neededMeds]
+  );
+  const filteredOrders = useMemo(() => {
+    const query = search.toLowerCase();
+    const patientIdQuery = stripPatientIdPrefix(search).toLowerCase();
+    return orderSearchIndex
+      .filter(({ order, medicine, name, patientId, phone, distributor }) => {
+        const matchesSearch =
+          !search ||
+          medicine.includes(query) ||
+          name.includes(query) ||
+          (order.patientId && patientId.includes(patientIdQuery)) ||
+          phone.includes(search) ||
+          distributor.includes(query);
+        const matchesStatus = statusFilter === 'all' || order.status === statusFilter;
+        return matchesSearch && matchesStatus;
+      })
+      .map(({ order }) => order);
+  }, [orderSearchIndex, search, statusFilter]);
 
   const handleExportCSV = () => {
     exportToCSV(

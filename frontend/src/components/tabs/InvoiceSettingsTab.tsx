@@ -39,6 +39,7 @@ import { CURRENCY_OPTIONS, getCurrencySymbol } from '../../utils/currency';
 import { isPuterOcrEnabled, setPuterOcrEnabled } from '../../utils/puterOcr';
 import { AIProviderPanel } from '../AIProviderPanel';
 import { SearchClearButton } from '../SearchClearButton';
+import { useVirtualizedRows } from '../../hooks/useVirtualizedRows';
 
 const PRINTER_FORMAT_OPTIONS: { value: PrinterFormat; label: string; hint: string }[] = [
   { value: 'thermal_80mm', label: '80mm Thermal Receipt', hint: 'Standard-width till roll — most common counter printers' },
@@ -194,26 +195,47 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
   };
 
   // Filtered invoices based on Date Range and Search Query
+  const searchableSalesHistory = useMemo(
+    () =>
+      salesHistory.map(sale => ({
+        sale,
+        invoiceNo: (sale.inv || '').toLowerCase(),
+        invoiceNumber: (sale.invoiceNo || '').toLowerCase(),
+        customer: (sale.cust || '').toLowerCase(),
+        patient: (sale.patient || '').toLowerCase(),
+        phone: (sale.phone || '').toLowerCase(),
+        doctor: (sale.doctor || '').toLowerCase(),
+        name: (sale.name || '').toLowerCase(),
+        items: (sale.items || '').toLowerCase(),
+      })),
+    [salesHistory]
+  );
   const filteredInvoices = useMemo(() => {
-    return salesHistory.filter(s => {
+    const query = searchQuery.toLowerCase().trim();
+    return searchableSalesHistory
+      .filter(({ sale: s, invoiceNo, invoiceNumber, customer, patient, phone, doctor, name, items }) => {
       const matchFrom = !filterFrom || s.date >= filterFrom;
       const matchTo = !filterTo || s.date <= filterTo;
-
-      const q = searchQuery.toLowerCase().trim();
       const matchQuery =
-        !q ||
-        (s.inv && s.inv.toLowerCase().includes(q)) ||
-        (s.invoiceNo && s.invoiceNo.toLowerCase().includes(q)) ||
-        (s.cust && s.cust.toLowerCase().includes(q)) ||
-        (s.patient && s.patient.toLowerCase().includes(q)) ||
-        (s.phone && s.phone.includes(q)) ||
-        (s.doctor && s.doctor.toLowerCase().includes(q)) ||
-        (s.name && s.name.toLowerCase().includes(q)) ||
-        (s.items && s.items.toLowerCase().includes(q));
+        !query ||
+        invoiceNo.includes(query) ||
+        invoiceNumber.includes(query) ||
+        customer.includes(query) ||
+        patient.includes(query) ||
+        phone.includes(query) ||
+        doctor.includes(query) ||
+        name.includes(query) ||
+        items.includes(query);
 
       return matchFrom && matchTo && matchQuery;
-    });
-  }, [salesHistory, filterFrom, filterTo, searchQuery]);
+      })
+      .map(({ sale }) => sale);
+  }, [filterFrom, filterTo, searchableSalesHistory, searchQuery]);
+  const virtualRows = useVirtualizedRows<SalesRecord>(filteredInvoices, {
+    rowHeight: 88,
+    maxHeight: 320,
+    headerHeight: 44,
+  });
 
   // Total amount of filtered invoices
   const filteredTotalAmt = useMemo(() => {
@@ -638,7 +660,12 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
         </div>
 
         {/* STORED INVOICES TABLE */}
-        <div className="overflow-y-auto max-h-80 border border-border rounded-2xl bg-surface backdrop-blur-md">
+        <div
+          ref={virtualRows.containerRef}
+          onScroll={virtualRows.onScroll}
+          style={{ maxHeight: virtualRows.maxHeight }}
+          className="overflow-auto border border-border rounded-2xl bg-surface backdrop-blur-md"
+        >
           <table className="w-full text-left text-xs border-collapse">
             <thead className="bg-bg font-semibold text-text-muted sticky top-0 backdrop-blur-md text-[11px] uppercase">
               <tr>
@@ -659,12 +686,18 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
                   </td>
                 </tr>
               ) : (
-                filteredInvoices.map((s, idx) => {
+                <>
+                  {virtualRows.topSpacerHeight > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: virtualRows.topSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {virtualRows.visibleItems.map((s, idx) => {
                   const invNo = s.inv || s.invoiceNo || `INV-${s.id}`;
                   const isExp = s.date < cutoffDate;
 
                   return (
-                    <tr key={s.id || idx} className="hover:bg-surface transition">
+                    <tr key={s.id || idx} style={{ height: virtualRows.rowHeight }} className="hover:bg-surface transition">
                       <td className="p-3">
                         <span className="font-mono font-bold text-primary block">{invNo}</span>
                         <span className="text-[10px] text-text-muted font-mono flex items-center gap-1">
@@ -733,7 +766,13 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
                       </td>
                     </tr>
                   );
-                })
+                  })}
+                  {virtualRows.bottomSpacerHeight > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: virtualRows.bottomSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                </>
               )}
             </tbody>
           </table>

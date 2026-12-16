@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Calendar,
   Coins,
@@ -15,6 +15,7 @@ import { exportToCSV } from '../../utils/exportCsv';
 import { getTodayISODate } from '../../utils/dateUtils';
 import { getCurrencySymbol } from '../../utils/currency';
 import { SearchClearButton } from '../SearchClearButton';
+import { useVirtualizedRows } from '../../hooks/useVirtualizedRows';
 
 interface ExpensesTabProps {
   invoiceConfig?: InvoiceConfig;
@@ -35,21 +36,45 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   const [selectedCat, setSelectedCat] = useState('all');
   const [selectedDate, setSelectedDate] = useState('');
 
-  const filtered = expenses.filter(e => {
-    const q = search.toLowerCase();
-    const matchSearch =
-      e.desc.toLowerCase().includes(q) ||
-      e.cat.toLowerCase().includes(q) ||
-      e.date.includes(q);
-    const matchCat = selectedCat === 'all' || e.cat === selectedCat;
-    const matchDate = !selectedDate || e.date === selectedDate;
-    return matchSearch && matchCat && matchDate;
+  const expenseSearchIndex = useMemo(
+    () =>
+      expenses.map(expense => ({
+        expense,
+        description: expense.desc.toLowerCase(),
+        category: expense.cat.toLowerCase(),
+      })),
+    [expenses]
+  );
+  const filtered = useMemo(() => {
+    const query = search.toLowerCase();
+    return expenseSearchIndex
+      .filter(({ expense, description, category }) => {
+        const matchSearch =
+          description.includes(query) ||
+          category.includes(query) ||
+          expense.date.includes(query);
+        const matchCat = selectedCat === 'all' || expense.cat === selectedCat;
+        const matchDate = !selectedDate || expense.date === selectedDate;
+        return matchSearch && matchCat && matchDate;
+      })
+      .map(({ expense }) => expense);
+  }, [expenseSearchIndex, search, selectedCat, selectedDate]);
+  const totalExpenseSum = useMemo(
+    () => expenses.reduce((sum, e) => sum + (Number(e.amt) || 0), 0),
+    [expenses]
+  );
+  const todayExpensesSum = useMemo(
+    () =>
+      expenses
+        .filter(e => e.date === today)
+        .reduce((sum, e) => sum + (Number(e.amt) || 0), 0),
+    [expenses, today]
+  );
+  const virtualRows = useVirtualizedRows<ExpenseRecord>(filtered, {
+    rowHeight: 72,
+    maxHeight: 560,
+    headerHeight: 44,
   });
-
-  const totalExpenseSum = expenses.reduce((sum, e) => sum + (Number(e.amt) || 0), 0);
-  const todayExpensesSum = expenses
-    .filter(e => e.date === today)
-    .reduce((sum, e) => sum + (Number(e.amt) || 0), 0);
 
   const handleExportCSV = () => {
     exportToCSV(
@@ -163,7 +188,12 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
       </div>
 
       <div className="glass-panel rounded-3xl overflow-hidden text-xs text-text">
-        <div className="overflow-x-auto">
+        <div
+          ref={virtualRows.containerRef}
+          onScroll={virtualRows.onScroll}
+          style={{ maxHeight: virtualRows.maxHeight }}
+          className="overflow-auto"
+        >
           <table className="w-full text-left border-collapse">
             <thead className="bg-surface-elevated border-b border-border text-[11px] font-semibold text-text-muted uppercase backdrop-blur-md">
               <tr>
@@ -182,15 +212,21 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                   </td>
                 </tr>
               ) : (
-                filtered.map(e => (
-                  <tr key={e.id} className="hover:bg-bg transition">
+                <>
+                  {virtualRows.topSpacerHeight > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={setExpenses ? 5 : 4} style={{ height: virtualRows.topSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {virtualRows.visibleItems.map(e => (
+                  <tr key={e.id} style={{ height: virtualRows.rowHeight }} className="hover:bg-bg transition">
                     <td className="p-3.5 font-mono text-text-muted">{e.date}</td>
                     <td className="p-3.5">
                       <span className="bg-warning/15 text-warning border border-warning/30 font-semibold px-2.5 py-1 rounded-full text-[11px]">
                         {e.cat}
                       </span>
                     </td>
-                    <td className="p-3.5 text-text font-medium">{e.desc}</td>
+                    <td className="p-3.5 text-text font-medium max-w-[36rem] truncate" title={e.desc}>{e.desc}</td>
                     <td className="p-3.5 font-mono font-bold text-warning text-right text-sm">
                       {currencySymbol} {Number(e.amt).toFixed(2)}
                     </td>
@@ -207,7 +243,13 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                       </td>
                     )}
                   </tr>
-                ))
+                  ))}
+                  {virtualRows.bottomSpacerHeight > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={setExpenses ? 5 : 4} style={{ height: virtualRows.bottomSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                </>
               )}
             </tbody>
           </table>

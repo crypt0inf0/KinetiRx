@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Barcode as BarcodeIcon,
@@ -26,6 +26,7 @@ import { BarcodeModal } from '../modals/BarcodeModal';
 import { ImportStockModal } from '../modals/ImportStockModal';
 import { EditStockModal } from '../modals/EditStockModal';
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
+import { useVirtualizedRows } from '../../hooks/useVirtualizedRows';
 import { SearchClearButton } from '../SearchClearButton';
 
 interface InventoryTabProps {
@@ -85,37 +86,66 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
   };
   useBarcodeScanner({ onScan: handleInventoryScan, enabled: true });
 
-  const filtered = medicines.filter(m => {
-    const q = search.toLowerCase();
-    const matchesSearch =
-      m.name.toLowerCase().includes(q) ||
-      (m.salt && m.salt.toLowerCase().includes(q)) ||
-      (m.company && m.company.toLowerCase().includes(q)) ||
-      (m.dist && m.dist.toLowerCase().includes(q)) ||
-      (m.batch && m.batch.toLowerCase().includes(q)) ||
-      (m.rack && m.rack.toLowerCase().includes(q));
+  const searchableMedicines = useMemo(
+    () =>
+      medicines.map(item => ({
+        item,
+        searchText: [
+          item.name,
+          item.salt,
+          item.company,
+          item.dist,
+          item.batch,
+          item.rack,
+        ]
+          .filter(Boolean)
+          .join('\n')
+          .toLowerCase(),
+      })),
+    [medicines]
+  );
+  const filtered = useMemo(() => {
+    const query = search.toLowerCase();
+    return searchableMedicines
+      .filter(({ item, searchText }) => {
+        const isLab = item.isLabTest || item.itemType === 'lab_test';
+        const matchesSearch = searchText.includes(query);
+        if (!matchesSearch) return false;
+        if (filterType === 'meds') return !isLab;
+        if (filterType === 'labs') return isLab;
+        if (filterType === 'low') return !isLab && item.stock <= 10;
+        if (filterType === 'expiry') return !isLab && item.expiry <= '2026-12';
+        return true;
+      })
+      .map(({ item }) => item);
+  }, [filterType, search, searchableMedicines]);
 
-    if (!matchesSearch) return false;
-
-    if (filterType === 'meds') return !m.isLabTest && m.itemType !== 'lab_test';
-    if (filterType === 'labs') return m.isLabTest || m.itemType === 'lab_test';
-    if (filterType === 'low') return !m.isLabTest && m.stock <= 10;
-    if (filterType === 'expiry') return !m.isLabTest && m.expiry <= '2026-12';
-    return true;
+  const physicalMeds = useMemo(
+    () => medicines.filter(m => !m.isLabTest && m.itemType !== 'lab_test'),
+    [medicines]
+  );
+  const labItems = useMemo(
+    () => medicines.filter(m => m.isLabTest || m.itemType === 'lab_test'),
+    [medicines]
+  );
+  const totalStockUnits = useMemo(
+    () => physicalMeds.reduce((sum, m) => sum + (m.stock || 0), 0),
+    [physicalMeds]
+  );
+  const totalValuation = useMemo(
+    () => physicalMeds.reduce((sum, m) => sum + (m.rate || m.mrp * 0.7) * m.stock, 0),
+    [physicalMeds]
+  );
+  const totalRetailValue = useMemo(
+    () => physicalMeds.reduce((sum, m) => sum + m.mrp * m.stock, 0),
+    [physicalMeds]
+  );
+  const virtualRows = useVirtualizedRows<Medicine>(filtered, {
+    rowHeight: 112,
+    maxHeight: 640,
+    headerHeight: 48,
+    overscan: 4,
   });
-
-  const physicalMeds = medicines.filter(m => !m.isLabTest && m.itemType !== 'lab_test');
-  const labItems = medicines.filter(m => m.isLabTest || m.itemType === 'lab_test');
-
-  const totalStockUnits = physicalMeds.reduce((sum, m) => sum + (m.stock || 0), 0);
-  const totalValuation = physicalMeds.reduce(
-    (sum, m) => sum + (m.rate || m.mrp * 0.7) * m.stock,
-    0
-  );
-  const totalRetailValue = physicalMeds.reduce(
-    (sum, m) => sum + m.mrp * m.stock,
-    0
-  );
 
   const handleExportCSV = () => {
     exportToCSV(
@@ -384,21 +414,26 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
           </button>
         </div>
 
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-text-muted absolute left-3 top-3" />
+        <div className="relative flex-1 min-w-[280px] lg:min-w-[380px]">
+          <Search className="w-4 h-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search medicine, lab test, brand, salt, batch..."
-            className="pl-9 pr-9 py-2 bg-surface border border-border rounded-2xl text-xs w-72 text-text placeholder:text-text-muted outline-none focus:border-primary backdrop-blur-md"
+            className="w-full pl-10 pr-10 py-3 bg-surface border border-border rounded-2xl text-sm text-text placeholder:text-text-muted outline-none focus:border-primary backdrop-blur-md"
           />
           <SearchClearButton value={search} onClear={() => setSearch('')} />
         </div>
       </div>
 
       {/* Inventory table */}
-      <div className="bg-surface backdrop-blur-xl border border-border rounded-3xl shadow-xl overflow-x-auto text-xs text-text">
+      <div
+        ref={virtualRows.containerRef}
+        onScroll={virtualRows.onScroll}
+        style={{ maxHeight: virtualRows.maxHeight }}
+        className="bg-surface backdrop-blur-xl border border-border rounded-3xl shadow-xl overflow-auto text-xs text-text"
+      >
         <table className="w-full text-left border-collapse min-w-[1050px]">
           <thead className="bg-surface-elevated border-b border-border text-[11px] font-semibold text-text-muted uppercase sticky top-0 backdrop-blur-md">
             <tr>
@@ -424,7 +459,13 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                 </td>
               </tr>
             ) : (
-              filtered.map(i => {
+              <>
+                {virtualRows.topSpacerHeight > 0 && (
+                  <tr aria-hidden="true">
+                    <td colSpan={12} style={{ height: virtualRows.topSpacerHeight, padding: 0, border: 0 }} />
+                  </tr>
+                )}
+                {virtualRows.visibleItems.map(i => {
                 const isLab = i.isLabTest || i.itemType === 'lab_test';
                 const isLow = !isLab && i.stock <= 10;
                 const isShortExpiry = !isLab && i.expiry <= '2026-12';
@@ -435,6 +476,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                 return (
                   <tr
                     key={i.id}
+                    style={{ height: virtualRows.rowHeight }}
                     className={`hover:bg-surface transition ${
                       isLab ? 'bg-purple-950/10 hover:bg-purple-900/20' : ''
                     }`}
@@ -575,7 +617,13 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                     </td>
                   </tr>
                 );
-              })
+                })}
+                {virtualRows.bottomSpacerHeight > 0 && (
+                  <tr aria-hidden="true">
+                    <td colSpan={12} style={{ height: virtualRows.bottomSpacerHeight, padding: 0, border: 0 }} />
+                  </tr>
+                )}
+              </>
             )}
           </tbody>
         </table>

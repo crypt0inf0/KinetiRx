@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   CreditCard,
   Download,
@@ -14,6 +14,7 @@ import { exportToCSV, formatWhatsAppPhone } from '../../utils/exportCsv';
 import { getCurrencySymbol } from '../../utils/currency';
 import { getTodayISODate } from '../../utils/dateUtils';
 import { SearchClearButton } from '../SearchClearButton';
+import { useVirtualizedRows } from '../../hooks/useVirtualizedRows';
 
 interface DueKhataTabProps {
   invoiceConfig?: InvoiceConfig;
@@ -33,14 +34,34 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
   const [search, setSearch] = useState('');
   const currencySymbol = getCurrencySymbol(invoiceConfig?.currency);
 
-  const filtered = patientsDue.filter(
-    p =>
-      p.name.toLowerCase().includes(search.toLowerCase()) ||
-      stripPatientIdPrefix(p.id).toLowerCase().includes(stripPatientIdPrefix(search).toLowerCase()) ||
-      p.phone.includes(search)
+  const dueSearchIndex = useMemo(
+    () =>
+      patientsDue.map(patient => ({
+        patient,
+        name: patient.name.toLowerCase(),
+        id: stripPatientIdPrefix(patient.id).toLowerCase(),
+        phone: patient.phone,
+      })),
+    [patientsDue]
   );
-
-  const totalDueSum = patientsDue.reduce((sum, p) => sum + p.totalDue, 0);
+  const filtered = useMemo(() => {
+    const query = search.toLowerCase();
+    const patientIdQuery = stripPatientIdPrefix(search).toLowerCase();
+    return dueSearchIndex
+      .filter(({ name, id, phone }) =>
+        name.includes(query) || id.includes(patientIdQuery) || phone.includes(search)
+      )
+      .map(({ patient }) => patient);
+  }, [dueSearchIndex, search]);
+  const totalDueSum = useMemo(
+    () => patientsDue.reduce((sum, p) => sum + p.totalDue, 0),
+    [patientsDue]
+  );
+  const virtualRows = useVirtualizedRows<PatientRecord>(filtered, {
+    rowHeight: 92,
+    maxHeight: 600,
+    headerHeight: 46,
+  });
 
   const handleSendWhatsAppReminder = (p: PatientRecord) => {
     const formatted = formatWhatsAppPhone(p.phone);
@@ -144,7 +165,12 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
 
       {/* Due table */}
       <div className="bg-surface backdrop-blur-xl border border-border rounded-3xl shadow-xl overflow-hidden text-xs text-text">
-        <div className="overflow-x-auto">
+        <div
+          ref={virtualRows.containerRef}
+          onScroll={virtualRows.onScroll}
+          style={{ maxHeight: virtualRows.maxHeight }}
+          className="overflow-auto"
+        >
           <table className="w-full text-left border-collapse">
             <thead className="bg-surface-elevated border-b border-border text-[11px] font-semibold text-text-muted uppercase backdrop-blur-md">
               <tr>
@@ -165,8 +191,14 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
                   </td>
                 </tr>
               ) : (
-                filtered.map(p => (
-                  <tr key={p.id} className="hover:bg-surface transition">
+                <>
+                  {virtualRows.topSpacerHeight > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: virtualRows.topSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {virtualRows.visibleItems.map(p => (
+                  <tr key={p.id} style={{ height: virtualRows.rowHeight }} className="hover:bg-surface transition">
                     <td className="p-3.5">
                       <span className="font-bold text-text block">{p.name}</span>
                       <span className="text-[10px] text-primary font-mono font-bold">{formatPatientId(p.id)}</span>
@@ -176,7 +208,7 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
                       <span className="text-[10px] text-text-muted">{p.addr || 'Local Area'}</span>
                     </td>
                     <td className="p-3.5 text-text-muted font-medium">{p.doc || 'Self Prescribed'}</td>
-                    <td className="p-3.5 text-text-muted">{p.reason}</td>
+                    <td className="p-3.5 text-text-muted max-w-[16rem] truncate" title={p.reason}>{p.reason}</td>
                     <td className="p-3.5 text-text-muted font-mono">{p.lastDate}</td>
                     <td className="p-3.5 font-extrabold text-danger font-mono text-sm">
                       {currencySymbol} {p.totalDue.toFixed(2)}
@@ -198,7 +230,13 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
                       </div>
                     </td>
                   </tr>
-                ))
+                  ))}
+                  {virtualRows.bottomSpacerHeight > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: virtualRows.bottomSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                </>
               )}
             </tbody>
           </table>

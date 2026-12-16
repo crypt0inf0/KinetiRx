@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Building2,
@@ -1249,26 +1249,38 @@ export const InwardOCRTab: React.FC<InwardOCRTabProps> = ({
   };
 
   // Filter items in active scanned result
-  const filteredItems = scannedResult
-    ? scannedResult.items.filter(it => {
-        const matchesSearch =
-          !searchFilter ||
-          it.name.toLowerCase().includes(searchFilter.toLowerCase()) ||
-          it.salt.toLowerCase().includes(searchFilter.toLowerCase()) ||
-          it.batch.toLowerCase().includes(searchFilter.toLowerCase()) ||
-          it.company.toLowerCase().includes(searchFilter.toLowerCase());
-
+  const scannedItemSearchIndex = useMemo(
+    () =>
+      (scannedResult?.items || []).map(item => ({
+        item,
+        searchText: [item.name, item.salt, item.batch, item.company]
+          .join('\n')
+          .toLowerCase(),
+      })),
+    [scannedResult]
+  );
+  const filteredItems = useMemo(() => {
+    const query = searchFilter.toLowerCase();
+    return scannedItemSearchIndex
+      .filter(({ item, searchText }) => {
+        const matchesSearch = !query || searchText.includes(query);
         const matchesStatus =
           statusFilter === 'all' ||
-          (statusFilter === 'new' && it.isNewMedicine) ||
-          (statusFilter === 'existing' && !it.isNewMedicine);
-
+          (statusFilter === 'new' && item.isNewMedicine) ||
+          (statusFilter === 'existing' && !item.isNewMedicine);
         return matchesSearch && matchesStatus;
       })
-    : [];
+      .map(({ item }) => item);
+  }, [scannedItemSearchIndex, searchFilter, statusFilter]);
 
-  const newMedsCount = scannedResult ? scannedResult.items.filter(it => it.isNewMedicine).length : 0;
-  const existingMedsCount = scannedResult ? scannedResult.items.filter(it => !it.isNewMedicine).length : 0;
+  const newMedsCount = useMemo(
+    () => scannedItemSearchIndex.filter(({ item }) => item.isNewMedicine).length,
+    [scannedItemSearchIndex]
+  );
+  const existingMedsCount = useMemo(
+    () => scannedItemSearchIndex.filter(({ item }) => !item.isNewMedicine).length,
+    [scannedItemSearchIndex]
+  );
 
   return (
     <div className="space-y-6">
