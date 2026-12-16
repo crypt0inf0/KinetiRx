@@ -196,15 +196,9 @@
   Tailwind's layered `.fixed`, turning a fixed off-screen sidebar back into
   a normal-flow 288px-wide flex child).
 
-  Real depth here comes from three things layered together, all
-  token-driven, and deliberately matte (no rainbow refraction, no bloom):
-    1. Genuine translucency (color-mix against transparent, not a solid hex)
-       so blur has something behind it to soften.
-    2. A very restrained saturate() alongside blur() — just enough to keep
-       the material from looking flat/gray, not the vibrant "frosted neon"
-       effect of a heavier saturate().
-    3. An inset top highlight + layered outer shadow, standing in for a
-       light source catching the upper edge of a physical pane.
+  Surface depth comes from token-driven panel tint, an inset top highlight,
+  and layered shadows. Panels stay mostly opaque; backdrop blur is
+  intentionally disabled to keep rendering smooth.
   Reserve .glass-sheen (a soft top-left light catch) for one or two hero
   surfaces per screen — applied everywhere it stops reading as intentional.
 
@@ -219,9 +213,7 @@
 */
 @layer utilities {
   .glass-panel {
-    background-color: color-mix(in srgb, var(--glass-tint) 82%, transparent);
-    backdrop-filter: blur(24px) saturate(1.15);
-    -webkit-backdrop-filter: blur(24px) saturate(1.15);
+    background-color: color-mix(in srgb, var(--glass-tint) 94%, transparent);
     border: 1px solid var(--color-border);
     box-shadow:
       0 20px 48px -20px var(--glass-shadow),
@@ -230,9 +222,7 @@
   }
 
   .glass-panel-subtle {
-    background-color: color-mix(in srgb, var(--glass-tint) 68%, transparent);
-    backdrop-filter: blur(16px) saturate(1.1);
-    -webkit-backdrop-filter: blur(16px) saturate(1.1);
+    background-color: color-mix(in srgb, var(--glass-tint) 84%, transparent);
     box-shadow: inset 0 1px 0 0 var(--glass-highlight);
   }
 
@@ -401,4 +391,11 @@
   .btn-icon {
     @apply btn rounded-full p-0 aspect-square;
   }
+}
+
+.glass-panel,
+.glass-panel-subtle,
+[class*="backdrop-blur"] {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
