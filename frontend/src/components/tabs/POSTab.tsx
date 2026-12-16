@@ -44,6 +44,7 @@ import { CameraScannerModal } from '../modals/CameraScannerModal';
 import { BarcodeModal } from '../modals/BarcodeModal';
 import { getCurrencySymbol } from '../../utils/currency';
 import { SearchClearButton } from '../SearchClearButton';
+import { POSReturnsPanel } from './POSReturnsPanel';
 import { formatInvoiceItemRate } from '../../utils/receiptPrint';
 import {
   cleanPhoneNumber,
@@ -72,6 +73,8 @@ interface POSBillDraft {
   payMode: string;
   customPayMode: string;
   paidAmt: number | '';
+  returnOfSaleId: string;
+  returnOfInvoiceNo: string;
 }
 
 const createPOSBillDraft = (id: number, patientId: string): POSBillDraft => ({
@@ -93,6 +96,8 @@ const createPOSBillDraft = (id: number, patientId: string): POSBillDraft => ({
   payMode: 'Cash',
   customPayMode: '',
   paidAmt: '',
+  returnOfSaleId: '',
+  returnOfInvoiceNo: '',
 });
 
 const getBilledQuantity = (item: CartItem) => {
@@ -120,12 +125,18 @@ const getBilledInvoiceItem = (
   const qty = getBilledQuantity(item);
   const price = getBilledUnitPrice(item);
   return {
-    name: `${item.name}${getBilledUnitName(item) === 'tablets' ? ' (tablets)' : ''}`,
+    name: `${item.name}${!item.isReturn && getBilledUnitName(item) === 'tablets' ? ' (tablets)' : ''}`,
     qty,
     price,
     total: Number((price * qty).toFixed(2)),
     hsn: item.hsn,
     gst: item.gst,
+    lineId: item.cartId,
+    sourceLineId: item.sourceLineId,
+    itemId: item.itemId || item.medicineId || item.id,
+    unitType: item.unitType,
+    tabsPerStrip: item.tabsPerStrip,
+    batch: item.batch,
   };
 };
 
@@ -139,6 +150,7 @@ const POS_ITEM_LIST_VISIBLE_COUNT =
 
 const hasBillDraftContent = (draft: POSBillDraft) =>
   draft.cart.length > 0 ||
+  draft.returnOfSaleId !== '' ||
   draft.phone.trim() !== '' ||
   draft.patientId !== draft.autoFilledPatientId ||
   draft.patientName.trim() !== '' ||
@@ -161,6 +173,8 @@ export interface POSTabProps {
   invoiceConfig: InvoiceConfig;
   salesHistory?: SalesRecord[];
   setSalesHistory?: React.Dispatch<React.SetStateAction<SalesRecord[]>>;
+  setSalesHistoryRaw?: React.Dispatch<React.SetStateAction<SalesRecord[]>>;
+  createSale?: (sale: SalesRecord) => Promise<SalesRecord>;
   dailyRegister?: DailyRegister;
   setDailyRegister?: React.Dispatch<React.SetStateAction<DailyRegister>>;
   patientsDue?: PatientRecord[];
@@ -183,6 +197,8 @@ export const POSTab: React.FC<POSTabProps> = ({
   invoiceConfig,
   salesHistory = [],
   setSalesHistory,
+  setSalesHistoryRaw,
+  createSale,
   dailyRegister,
   setDailyRegister,
   patientsDue = [],
@@ -235,6 +251,9 @@ export const POSTab: React.FC<POSTabProps> = ({
   const [isBillPreviewOpen, setIsBillPreviewOpen] = useState(false);
   const [lastGeneratedInvoice, setLastGeneratedInvoice] = useState<InvoicePrintData | null>(null);
   const [checkoutSuccessMsg, setCheckoutSuccessMsg] = useState<string | null>(null);
+  const [posView, setPOSView] = useState<'billing' | 'returns'>('billing');
+  const [returnOfSaleId, setReturnOfSaleId] = useState('');
+  const [returnOfInvoiceNo, setReturnOfInvoiceNo] = useState('');
 
   useEffect(() => {
     if (!isBillPreviewOpen) return;
@@ -352,6 +371,8 @@ export const POSTab: React.FC<POSTabProps> = ({
     setCustomPayMode('');
     setPaidAmt('');
     setDiscountPercent(0);
+    setReturnOfSaleId('');
+    setReturnOfInvoiceNo('');
     refreshLocalPatientIdGuess();
   };
 
@@ -374,6 +395,8 @@ export const POSTab: React.FC<POSTabProps> = ({
     payMode,
     customPayMode,
     paidAmt,
+    returnOfSaleId,
+    returnOfInvoiceNo,
   });
 
   const applyBillDraft = (draft: POSBillDraft) => {
@@ -395,6 +418,8 @@ export const POSTab: React.FC<POSTabProps> = ({
     setPayMode(draft.payMode);
     setCustomPayMode(draft.customPayMode);
     setPaidAmt(draft.paidAmt);
+    setReturnOfSaleId(draft.returnOfSaleId);
+    setReturnOfInvoiceNo(draft.returnOfInvoiceNo);
     setIsPhoneDropdownOpen(false);
     setIsPatientIdDropdownOpen(false);
   };
@@ -468,6 +493,30 @@ export const POSTab: React.FC<POSTabProps> = ({
     setCheckoutSuccessMsg(null);
   };
 
+  const handleLoadReturn = (sale: SalesRecord, returnItems: CartItem[]) => {
+    const id = nextBillIdRef.current++;
+    const patientIdFromSale = sale.patientId || getNextSequentialPatientId(allKnownPatients);
+    const invoice = sale.inv || sale.invoiceNo || `INV-${sale.id}`;
+    const returnDraft: POSBillDraft = {
+      ...createPOSBillDraft(id, patientIdFromSale),
+      cart: returnItems,
+      phone: sale.phone && sale.phone !== 'N/A' ? sale.phone : '',
+      patientId: patientIdFromSale,
+      autoFilledPatientId: patientIdFromSale,
+      patientName: sale.cust || sale.patient || sale.name || '',
+      address: sale.address || '',
+      returnOfSaleId: sale.id,
+      returnOfInvoiceNo: invoice,
+    };
+    const currentDraft = captureActiveBill();
+    setBillTabs(prev => [...prev.map(tab => (tab.id === activeBillId ? currentDraft : tab)), returnDraft]);
+    applyBillDraft(returnDraft);
+    setActiveBillId(id);
+    setPOSView('billing');
+    setLastGeneratedInvoice(null);
+    setCheckoutSuccessMsg(null);
+  };
+
   const handleBillTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (isGeneratingBillRef.current) return;
     let nextIndex: number | null = null;
@@ -509,7 +558,10 @@ export const POSTab: React.FC<POSTabProps> = ({
 
     // Check if matching item already exists in cart with same unitType
     const existingIndex = cart.findIndex(
-      c => (c.itemId === item.id || c.medicineId === item.id) && c.unitType === (isLoose ? 'loose' : isReturn ? 'return' : 'strip')
+      c =>
+        (c.itemId === item.id || c.medicineId === item.id) &&
+        c.unitType === (isLoose ? 'loose' : isReturn ? 'return' : 'strip') &&
+        Boolean(c.isReturn) === isReturn
     );
 
     if (existingIndex >= 0 && !isLoose) {
@@ -595,7 +647,11 @@ export const POSTab: React.FC<POSTabProps> = ({
     setCart(prev =>
       prev.map(c => {
         if (c.cartId !== cartId) return c;
-        const qty = c.unitType === 'return' ? -Math.abs(newQty) : newQty;
+        const absoluteQty =
+          c.isReturn && Number.isFinite(c.returnableQty)
+            ? Math.min(Math.abs(newQty), Math.max(0, c.returnableQty || 0))
+            : Math.abs(newQty);
+        const qty = c.isReturn || c.unitType === 'return' ? -absoluteQty : absoluteQty;
         return {
           ...c,
           qty,
@@ -625,33 +681,42 @@ export const POSTab: React.FC<POSTabProps> = ({
   const subtotal = cart.reduce((sum, item) => {
     const itemPrice = Number(item.price ?? item.mrp ?? 0);
     const itemQty = Number(item.qty ?? item.quantity ?? 1);
-    return sum + (itemPrice * itemQty);
+    const lineTotal = itemPrice * itemQty;
+    return sum + (returnOfSaleId ? Number(lineTotal.toFixed(2)) : lineTotal);
   }, 0);
 
   const safeDiscountPercent = Math.min(100, Math.max(0, Number(discountPercent) || 0));
-  const discountAmount = Number(((subtotal * safeDiscountPercent) / 100).toFixed(2));
-  const grandTotal = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
+  const discountBase = returnOfSaleId
+    ? cart.reduce((sum, item) => item.isReturn
+      ? sum
+      : sum + Number((Number(item.price ?? item.mrp ?? 0) * Number(item.qty ?? item.quantity ?? 1)).toFixed(2)), 0)
+    : subtotal;
+  const discountAmount = Number(((discountBase * safeDiscountPercent) / 100).toFixed(2));
+  const grandTotal = Number((subtotal - discountAmount).toFixed(2));
 
   // Effective Paid & Due calculation
-  const effectivePaid =
-    paidAmt === ''
-      ? payMode === 'Due'
+  const isRefundTotal = grandTotal < -0.005;
+  const resolvedPayMode =
+    isRefundTotal && ['Due', 'Partial', 'PartialOnline'].includes(payMode) ? 'Cash' : payMode;
+  const settlementSign = grandTotal < 0 ? -1 : 1;
+  const totalToSettle = Math.abs(grandTotal);
+  const paidMagnitude =
+    paidAmt === '' || (isRefundTotal && resolvedPayMode !== payMode)
+      ? resolvedPayMode === 'Due'
         ? 0
-        : grandTotal
-      : typeof paidAmt === 'number'
-      ? Math.max(0, paidAmt)
-      : 0;
-
-  const effectiveDue = Math.max(0, Number((grandTotal - effectivePaid).toFixed(2)));
+        : totalToSettle
+      : Math.min(totalToSettle, Math.max(0, Number(paidAmt) || 0));
+  const effectivePaid = Number((settlementSign * paidMagnitude).toFixed(2));
+  const effectiveDue = Number((grandTotal - effectivePaid).toFixed(2));
 
   const handlePayModeChange = (mode: string) => {
     setPayMode(mode);
     if (mode === 'Cash' || mode === 'PhonePe' || mode === 'Card') {
-      setPaidAmt(grandTotal);
+      setPaidAmt(Math.abs(grandTotal));
     } else if (mode === 'Due') {
       setPaidAmt(0);
     } else if (mode === 'Partial' || mode === 'PartialOnline') {
-      setPaidAmt(Number((grandTotal / 2).toFixed(2)));
+      setPaidAmt(Number((Math.abs(grandTotal) / 2).toFixed(2)));
     }
   };
 
@@ -669,13 +734,21 @@ export const POSTab: React.FC<POSTabProps> = ({
       alert('Your cart is empty. Please add medicines or lab tests before generating a bill.');
       return;
     }
+    if (returnOfSaleId && !cart.some(item => item.isReturn)) {
+      alert('A return bill must include at least one item from the original invoice.');
+      return;
+    }
+    if (!returnOfSaleId && cart.some(item => item.isReturn)) {
+      alert('Select the original invoice from Returns before checking out returned items.');
+      return;
+    }
 
     // The field is still on our own auto-guess (never edited, never matched
     // to an existing patient by phone/ID lookup) and doesn't already belong
     // to a known patient — reserve the real, collision-safe ID now, right
     // before it's actually persisted.
     let confirmedPatientId = stripPatientIdPrefix(patientId);
-    const isUnconfirmedGuess = patientId === autoFilledPatientIdRef.current;
+    const isUnconfirmedGuess = !returnOfSaleId && patientId === autoFilledPatientIdRef.current;
     const target = confirmedPatientId.toLowerCase();
     const alreadyKnownPatient =
       patients.some(p => stripPatientIdPrefix(p.id).toLowerCase() === target) ||
@@ -701,7 +774,14 @@ export const POSTab: React.FC<POSTabProps> = ({
     )?.id;
 
     const finalDocName = docSelect === 'CUSTOM' ? customDoc.trim() || 'Other Doctor' : docSelect;
-    const finalPayMode = payMode === 'CUSTOM' ? customPayMode.trim() || 'Other' : payMode;
+    const selectedPayMode = resolvedPayMode === 'CUSTOM' ? customPayMode.trim() || 'Other' : resolvedPayMode;
+    const finalPayMode = returnOfSaleId
+      ? grandTotal < -0.005
+        ? `Refund - ${selectedPayMode}`
+        : grandTotal > 0.005
+          ? `Exchange - ${selectedPayMode}`
+          : 'Exchange - Settled'
+      : selectedPayMode;
     const dateStr = getTodayISODate();
     const invNumber = `INV-${dateStr.replace(/-/g, '').slice(2)}-${String(Math.floor(100 + Math.random() * 900))}`;
 
@@ -721,12 +801,61 @@ export const POSTab: React.FC<POSTabProps> = ({
       doctor: finalDocName,
       items: invoiceItems,
       subtotal: Number(subtotal.toFixed(2)),
+      discountAmount,
       discountPercent: safeDiscountPercent,
       grandTotal: Number(grandTotal.toFixed(2)),
       paidAmount: Number(effectivePaid.toFixed(2)),
       dueAmount: Number(effectiveDue.toFixed(2)),
       paymentMode: finalPayMode,
+      returnOfInvoiceNo: returnOfSaleId ? returnOfInvoiceNo : undefined,
     };
+
+    const newSaleRecord: SalesRecord = {
+      id: `S-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      inv: invNumber,
+      invoiceNo: invNumber,
+      date: dateStr,
+      name: cart.map(c => `${c.isReturn ? '[RETURN] ' : ''}${c.name} (${getBilledQuantity(c)} ${getBilledUnitName(c)})`).join(', '),
+      cust: patientName.trim() || 'Counter Customer',
+      patient: patientName.trim() || 'Counter Customer',
+      patientId: salePatientId,
+      phone: phone.trim() || 'N/A',
+      returnOfSaleId: returnOfSaleId || undefined,
+      returnOfInvoiceNo: returnOfSaleId ? returnOfInvoiceNo : undefined,
+      items: cart.map(c => `${c.isReturn ? '[RETURN] ' : ''}${c.name} (x${getBilledQuantity(c)} ${getBilledUnitName(c)})`).join(', '),
+      qty: `${cart.reduce((sum, item) => sum + Math.abs(getBilledQuantity(item)), 0)} Units`,
+      amt: grandTotal,
+      total: grandTotal,
+      mode: finalPayMode,
+      itemsDetail: invoiceItems,
+      subtotal: Number(subtotal.toFixed(2)),
+      discountAmount,
+      discountPercent: safeDiscountPercent,
+      doctor: finalDocName,
+      address: address.trim() || 'Local Counter',
+      ageGender: formattedAgeGender,
+      paidAmount: Number(effectivePaid.toFixed(2)),
+      dueAmount: Number(effectiveDue.toFixed(2)),
+    };
+
+    if (returnOfSaleId) {
+      if (!createSale || !setSalesHistoryRaw) {
+        alert('Return checkout is unavailable because the server connection is not configured.');
+        return;
+      }
+      isGeneratingBillRef.current = true;
+      setIsGeneratingBill(true);
+      try {
+        const savedReturn = await createSale(newSaleRecord);
+        setSalesHistoryRaw(previous => [savedReturn, ...previous.filter(sale => sale.id !== savedReturn.id)]);
+      } catch (error) {
+        alert(`Could not save this return. No stock or register changes were made. ${error instanceof Error ? error.message : ''}`);
+        return;
+      } finally {
+        isGeneratingBillRef.current = false;
+        setIsGeneratingBill(false);
+      }
+    }
 
     // 1. Deduct Stock from medicines
     if (setMedicines) {
@@ -742,7 +871,10 @@ export const POSTab: React.FC<POSTabProps> = ({
 
           let stockReduction = 0;
           cartMatches.forEach(c => {
-            if (c.unitType === 'strip') {
+            if (c.isReturn) {
+              const tabs = Math.max(1, Number(c.tabsPerStrip) || Number(med.tabsPerStrip) || 1);
+              stockReduction -= Math.abs(c.qty) / tabs;
+            } else if (c.unitType === 'strip') {
               stockReduction += c.qty;
             } else if (c.unitType === 'loose') {
               const tabs = med.tabsPerStrip || 10;
@@ -754,59 +886,42 @@ export const POSTab: React.FC<POSTabProps> = ({
 
           return {
             ...med,
-            stock: Math.max(0, Math.round((med.stock - stockReduction) * 10) / 10),
+            stock: Math.max(0, Math.round((med.stock - stockReduction) * 1000) / 1000),
           };
         })
       );
     }
 
-    // 2. Append to Sales History (Store Invoice in system)
-    if (setSalesHistory) {
-      const newSaleRecord: SalesRecord = {
-        id: `S-${Date.now()}`,
-        inv: invNumber,
-        invoiceNo: invNumber,
-        date: dateStr,
-        name: cart.map(c => `${c.name} (${getBilledQuantity(c)} ${getBilledUnitName(c)})`).join(', '),
-        cust: patientName.trim() || 'Counter Customer',
-        patient: patientName.trim() || 'Counter Customer',
-        patientId: salePatientId,
-        phone: phone.trim() || 'N/A',
-        items: cart.map(c => `${c.name} (x${getBilledQuantity(c)} ${getBilledUnitName(c)})`).join(', '),
-        qty: `${cart.reduce((sum, item) => sum + Math.abs(getBilledQuantity(item)), 0)} Units`,
-        amt: grandTotal,
-        total: grandTotal,
-        mode: finalPayMode,
-        itemsDetail: invoiceItems,
-        subtotal: Number(subtotal.toFixed(2)),
-        discountPercent: safeDiscountPercent,
-        doctor: finalDocName,
-        address: address.trim() || 'Local Counter',
-        ageGender: formattedAgeGender,
-        paidAmount: Number(effectivePaid.toFixed(2)),
-        dueAmount: Number(effectiveDue.toFixed(2)),
-      };
+    // 2. Append regular sales through the synchronized create-only store.
+    if (!returnOfSaleId && setSalesHistory) {
       setSalesHistory(prev => [newSaleRecord, ...prev]);
     }
 
     // 3. Update Daily Register
     if (setDailyRegister && dailyRegister) {
+      const normalizedPayMode = finalPayMode.toLowerCase();
+      const isCashSettlement = normalizedPayMode.includes('cash');
+      const isUpiSettlement =
+        normalizedPayMode.includes('phonepe') ||
+        normalizedPayMode.includes('upi') ||
+        normalizedPayMode.includes('online');
+      const isCardSettlement = normalizedPayMode.includes('card');
       setDailyRegister(prev => ({
         ...prev,
         todaySell: Number((prev.todaySell + effectivePaid).toFixed(2)),
         totalSales: Number(((prev.totalSales || 0) + grandTotal).toFixed(2)),
-        cashSales:
-          finalPayMode === 'Cash' || finalPayMode.includes('Cash')
-            ? Number(((prev.cashSales || 0) + effectivePaid).toFixed(2))
-            : prev.cashSales || 0,
-        phonePe:
-          finalPayMode === 'PhonePe' || finalPayMode.includes('Online') || finalPayMode.includes('UPI')
-            ? Number(((prev.phonePe || 0) + effectivePaid).toFixed(2))
-            : prev.phonePe || 0,
-        upiSales:
-          finalPayMode === 'PhonePe' || finalPayMode.includes('UPI')
-            ? Number(((prev.upiSales || 0) + effectivePaid).toFixed(2))
-            : prev.upiSales || 0,
+        cashSales: isCashSettlement
+          ? Number(((prev.cashSales || 0) + effectivePaid).toFixed(2))
+          : prev.cashSales || 0,
+        phonePe: isUpiSettlement
+          ? Number(((prev.phonePe || 0) + effectivePaid).toFixed(2))
+          : prev.phonePe || 0,
+        upiSales: isUpiSettlement
+          ? Number(((prev.upiSales || 0) + effectivePaid).toFixed(2))
+          : prev.upiSales || 0,
+        cardSales: isCardSettlement
+          ? Number(((prev.cardSales || 0) + effectivePaid).toFixed(2))
+          : prev.cardSales || 0,
       }));
     }
 
@@ -853,7 +968,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     }
 
     // 5. Update Master Patient Database with visit & purchase history
-    if (setPatients && (patientName.trim() || phone.trim())) {
+    if (!returnOfSaleId && setPatients && (patientName.trim() || phone.trim())) {
       setPatients(prev => {
         const existingIdx = prev.findIndex(
           p => stripPatientIdPrefix(p.id).toLowerCase() === (patientIdForBill || '').toLowerCase() || (p.phone && p.phone === phone)
@@ -921,7 +1036,9 @@ export const POSTab: React.FC<POSTabProps> = ({
 
     // Save active invoice state and trigger PDF Print Modal
     setLastGeneratedInvoice(invoiceData);
-    setCheckoutSuccessMsg(`Invoice #${invNumber} generated successfully for ${currencySymbol} ${grandTotal.toFixed(2)}!`);
+    setCheckoutSuccessMsg(
+      `${returnOfSaleId ? 'Return/exchange' : 'Invoice'} #${invNumber} generated successfully for ${currencySymbol} ${Math.abs(grandTotal).toFixed(2)}!`
+    );
 
     // Launch PDF Print Modal
     onPrintInvoice(invoiceData);
@@ -949,9 +1066,13 @@ export const POSTab: React.FC<POSTabProps> = ({
       const price = getBilledUnitPrice(c);
       const lineTotal = Number((qty * price).toFixed(2));
       const unitRate = formatInvoiceItemRate({ name: c.name, qty, price, total: lineTotal });
-      return `• ${c.name} × ${qty} ${getBilledUnitName(c)} @ ${currencySymbol}${unitRate} = ${currencySymbol}${lineTotal.toFixed(2)}`;
+      return `• ${c.isReturn ? 'RETURN: ' : ''}${c.name} × ${qty} ${getBilledUnitName(c)} @ ${currencySymbol}${unitRate} = ${currencySymbol}${lineTotal.toFixed(2)}`;
     }).join('\n');
-    const msg = `*TAX INVOICE / CASH MEMO*\n*${invoiceConfig.name}*\n${invoiceConfig.addr}\nPh: ${invoiceConfig.phone}\n${invoiceConfig.dl ? `DL: ${invoiceConfig.dl}\n` : ''}${invoiceConfig.gst ? `GSTIN: ${invoiceConfig.gst}\n` : ''}\n----------------------------------\n*Patient:* ${patientName || 'Customer'} (ID: ${formatPatientId(patientId)})\n*Doctor:* ${docSelect === 'CUSTOM' ? customDoc : docSelect}\n*Date:* ${new Date().toISOString().slice(0, 10)}\n----------------------------------\n*ITEMS BILLED:*\n${itemsSummary}\n----------------------------------\n*Sub-Total:* ${currencySymbol}${subtotal.toFixed(2)}\n*Discount (${safeDiscountPercent}%):* -${currencySymbol}${discountAmount.toFixed(2)}\n*GRAND TOTAL:* ${currencySymbol}${grandTotal.toFixed(2)}\n*Paid (${payMode}):* ${currencySymbol}${effectivePaid.toFixed(2)}\n${effectiveDue > 0 ? `*DUE BALANCE:* ${currencySymbol}${effectiveDue.toFixed(2)}\n` : ''}\n${invoiceConfig.terms}\n\nJoin WhatsApp Updates: ${invoiceConfig.waGroup}\n_Thank you for choosing ${invoiceConfig.name}!_`;
+    const balanceLabel = effectiveDue < -0.005 ? 'REFUND BALANCE' : 'DUE BALANCE';
+    const totalLabel = isRefundTotal ? 'REFUND TO PATIENT' : returnOfSaleId ? 'EXCHANGE BALANCE' : 'GRAND TOTAL';
+    const messageTitle = returnOfSaleId ? 'RETURN / EXCHANGE MEMO' : 'TAX INVOICE / CASH MEMO';
+    const paymentLabel = isRefundTotal ? 'REFUNDED' : 'PAID';
+    const msg = `*${messageTitle}*\n*${invoiceConfig.name}*\n${invoiceConfig.addr}\nPh: ${invoiceConfig.phone}\n${invoiceConfig.dl ? `DL: ${invoiceConfig.dl}\n` : ''}${invoiceConfig.gst ? `GSTIN: ${invoiceConfig.gst}\n` : ''}${returnOfSaleId ? `\n*Original invoice:* ${returnOfInvoiceNo}\n` : '\n'}----------------------------------\n*Patient:* ${patientName || 'Customer'} (ID: ${formatPatientId(patientId)})\n*Doctor:* ${docSelect === 'CUSTOM' ? customDoc : docSelect}\n*Date:* ${new Date().toISOString().slice(0, 10)}\n----------------------------------\n*ITEMS:*\n${itemsSummary}\n----------------------------------\n*Sub-Total:* ${currencySymbol}${subtotal.toFixed(2)}\n*Discount:* -${currencySymbol}${discountAmount.toFixed(2)}\n*${totalLabel}:* ${currencySymbol}${Math.abs(grandTotal).toFixed(2)}\n*${paymentLabel} (${resolvedPayMode}):* ${currencySymbol}${Math.abs(effectivePaid).toFixed(2)}\n${Math.abs(effectiveDue) > 0.005 ? `*${balanceLabel}:* ${currencySymbol}${Math.abs(effectiveDue).toFixed(2)}\n` : ''}\n${invoiceConfig.terms}\n\nJoin WhatsApp Updates: ${invoiceConfig.waGroup}\n_Thank you for choosing ${invoiceConfig.name}!_`;
 
     const url = `https://api.whatsapp.com/send?phone=${formatted}&text=${encodeURIComponent(msg)}`;
     window.open(url, '_blank');
@@ -1030,6 +1151,43 @@ export const POSTab: React.FC<POSTabProps> = ({
   const bottomSpacerHeight = (filteredItems.length - lastItemIndex) * POS_ITEM_ROW_HEIGHT;
 
   return <>
+    <div role="tablist" aria-label="POS workflow" className="mb-3 flex gap-2 rounded-2xl border border-border bg-surface p-1.5">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={posView === 'billing'}
+        onClick={() => setPOSView('billing')}
+        className={`rounded-xl px-4 py-2 text-sm font-bold transition ${
+          posView === 'billing'
+            ? 'bg-primary/15 text-primary'
+            : 'text-text-muted hover:bg-surface-elevated hover:text-text'
+        }`}
+      >
+        New sale
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={posView === 'returns'}
+        onClick={() => setPOSView('returns')}
+        className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition ${
+          posView === 'returns'
+            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+            : 'text-text-muted hover:bg-surface-elevated hover:text-text'
+        }`}
+      >
+        <Undo2 className="h-4 w-4" /> Returns & exchanges
+      </button>
+    </div>
+    {posView === 'returns' ? (
+      <POSReturnsPanel
+        salesHistory={salesHistory}
+        medicines={medicines}
+        currency={invoiceConfig.currency}
+        onLoadReturn={handleLoadReturn}
+      />
+    ) : (
+      <>
     <div className="flex items-center gap-2 min-w-0 p-1.5 rounded-2xl bg-surface border border-border mb-3">
       <div
         role="tablist"
@@ -1080,6 +1238,7 @@ export const POSTab: React.FC<POSTabProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
+
           );
         })}
       </div>
@@ -1095,6 +1254,26 @@ export const POSTab: React.FC<POSTabProps> = ({
         <span className="hidden sm:inline">New bill</span>
       </button>
     </div>
+    {returnOfSaleId && (
+      <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs">
+        <span className="font-semibold text-rose-700 dark:text-rose-300">
+          Return / exchange against {returnOfInvoiceNo}. Negative quantities are returns; add replacement items from search.
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            if (window.confirm('Cancel this return/exchange and clear the return items?')) {
+              setCart([]);
+              setReturnOfSaleId('');
+              setReturnOfInvoiceNo('');
+            }
+          }}
+          className="shrink-0 rounded-lg px-2 py-1 font-semibold text-rose-700 hover:bg-rose-500/15 dark:text-rose-300"
+        >
+          Cancel return
+        </button>
+      </div>
+    )}
     <div
       id={`pos-bill-panel-${activeBillId}`}
       role="tabpanel"
@@ -1559,13 +1738,6 @@ export const POSTab: React.FC<POSTabProps> = ({
                                   + Loose
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => handleAddToCart(item, 'return', 1)}
-                                className="bg-rose-500/20 hover:bg-rose-500/30 text-rose-700 dark:text-rose-300 border border-rose-500/40 px-1.5 py-1 rounded-lg text-[10px] font-semibold transition flex items-center gap-0.5 cursor-pointer backdrop-blur-sm"
-                              >
-                                <Undo2 className="w-3 h-3" /> Return
-                              </button>
                               {medicinesById.has(item.id) && (
                                 <button
                                   type="button"
@@ -1628,7 +1800,7 @@ export const POSTab: React.FC<POSTabProps> = ({
                 const itemQty = Number(c.qty ?? c.quantity ?? 1);
                 const editableQty = Math.abs(itemQty);
                 const rowTotal = Number((itemPrice * itemQty).toFixed(2));
-                const isReturn = c.unitType === 'return' || rowTotal < 0;
+                const isReturn = Boolean(c.isReturn) || c.unitType === 'return' || rowTotal < 0;
                 const packCount = Number(c.tabsPerStrip) || 1;
                 const isPack = c.unitType === 'strip' || c.unitType === 'return';
                 const unitLabel = editableQty === 1 ? 'strip' : 'strips';
@@ -1648,6 +1820,7 @@ export const POSTab: React.FC<POSTabProps> = ({
                         className={`truncate font-semibold leading-tight ${isReturn ? 'text-rose-600 dark:text-rose-400' : 'text-text'}`}
                         title={c.name}
                       >
+                        {isReturn && <span className="font-bold">RETURN · </span>}
                         {c.name}
                       </p>
                       <p className="truncate text-[10px] leading-tight text-text-muted">
@@ -1670,6 +1843,7 @@ export const POSTab: React.FC<POSTabProps> = ({
                       <input
                         type="number"
                         min="1"
+                        max={c.isReturn ? c.returnableQty : undefined}
                         value={editableQty}
                         aria-label={`${c.name} quantity`}
                         onChange={e => {
@@ -1756,30 +1930,49 @@ export const POSTab: React.FC<POSTabProps> = ({
           </div>
 
           <div className="flex justify-between items-center bg-primary/12 px-2.5 py-1.5 rounded-xl border border-primary/30">
-            <span className="font-extrabold text-text text-[11px] uppercase tracking-wide">Grand Total</span>
+            <span className="font-extrabold text-text text-[11px] uppercase tracking-wide">
+              {isRefundTotal ? 'Refund to patient' : returnOfSaleId ? 'Exchange balance' : 'Grand total'}
+            </span>
             <span
               id="pos-grandtotal"
-              className="font-black text-success text-lg font-mono"
+              className={`font-black text-lg font-mono ${isRefundTotal ? 'text-rose-600 dark:text-rose-400' : 'text-success'}`}
             >
-              {currencySymbol} {grandTotal.toFixed(2)}
+              {currencySymbol} {Math.abs(grandTotal).toFixed(2)}
             </span>
           </div>
 
-          <select
-            id="pos-pay-mode"
-            aria-label="Payment mode"
-            value={payMode}
-            onChange={e => handlePayModeChange(e.target.value)}
-            className="w-full p-1.5 bg-surface border border-border rounded-lg text-[11px] font-medium text-text outline-none focus:border-primary"
-          >
-            <option value="Cash">Cash</option>
-            <option value="PhonePe">PhonePe / UPI</option>
-            <option value="Card">Debit / Credit Card</option>
-            <option value="Due">Full Due</option>
-            <option value="Partial">Partial Cash + Partial Due</option>
-            <option value="PartialOnline">Partial Cash + Partial Online</option>
-            <option value="CUSTOM">Custom Payment Mode</option>
-          </select>
+          {Math.abs(grandTotal) > 0.005 ? (
+            <select
+              id="pos-pay-mode"
+              aria-label={isRefundTotal ? 'Refund method' : 'Payment mode'}
+              value={resolvedPayMode}
+              onChange={e => handlePayModeChange(e.target.value)}
+              className="w-full p-1.5 bg-surface border border-border rounded-lg text-[11px] font-medium text-text outline-none focus:border-primary"
+            >
+              {isRefundTotal ? (
+                <>
+                  <option value="Cash">Refund in cash</option>
+                  <option value="PhonePe">Refund via PhonePe / UPI</option>
+                  <option value="Card">Refund to card</option>
+                  <option value="CUSTOM">Other refund method</option>
+                </>
+              ) : (
+                <>
+                  <option value="Cash">Cash</option>
+                  <option value="PhonePe">PhonePe / UPI</option>
+                  <option value="Card">Debit / Credit Card</option>
+                  <option value="Due">Full Due</option>
+                  <option value="Partial">Partial Cash + Partial Due</option>
+                  <option value="PartialOnline">Partial Cash + Partial Online</option>
+                  <option value="CUSTOM">Custom Payment Mode</option>
+                </>
+              )}
+            </select>
+          ) : returnOfSaleId ? (
+            <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2 text-center text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+              Even exchange — no payment required
+            </p>
+          ) : null}
 
           {payMode === 'CUSTOM' && (
             <input
@@ -1787,7 +1980,7 @@ export const POSTab: React.FC<POSTabProps> = ({
               id="pos-custom-pay-mode"
               value={customPayMode}
               onChange={e => setCustomPayMode(e.target.value)}
-              placeholder="Type payment mode..."
+              placeholder={isRefundTotal ? 'Type refund method...' : 'Type payment mode...'}
               className="w-full p-1.5 bg-surface border border-primary/50 rounded-lg text-[11px] text-text outline-none"
             />
           )}
@@ -1795,7 +1988,9 @@ export const POSTab: React.FC<POSTabProps> = ({
           {/* Paid & Due Breakdown */}
           <div className="grid grid-cols-2 gap-1.5">
             <div>
-              <label className="block text-[9px] text-emerald-600 dark:text-emerald-400 font-bold mb-0.5">Paid</label>
+              <label className="block text-[9px] text-emerald-600 dark:text-emerald-400 font-bold mb-0.5">
+                {isRefundTotal ? 'Refunded' : 'Collected'}
+              </label>
               <input
                 type="number"
                 id="pos-paid-amt"
@@ -1803,20 +1998,22 @@ export const POSTab: React.FC<POSTabProps> = ({
                 onChange={e =>
                   setPaidAmt(e.target.value === '' ? '' : parseFloat(e.target.value) || 0)
                 }
-                placeholder={grandTotal.toFixed(2)}
+                placeholder={Math.abs(grandTotal).toFixed(2)}
                 className="w-full p-1.5 bg-surface border border-border rounded-lg text-[11px] font-bold font-mono text-text placeholder:text-text-muted outline-none focus:border-emerald-400"
               />
             </div>
 
             <div>
-              <label className="block text-[9px] text-rose-600 dark:text-rose-400 font-bold mb-0.5">Due</label>
+              <label className="block text-[9px] text-rose-600 dark:text-rose-400 font-bold mb-0.5">
+                {effectiveDue < -0.005 ? 'Refund remaining' : 'Balance due'}
+              </label>
               <input
                 type="text"
                 id="pos-due-amt"
                 readOnly
-                value={`${currencySymbol} ${effectiveDue.toFixed(2)}`}
+                value={`${currencySymbol} ${Math.abs(effectiveDue).toFixed(2)}`}
                 className={`w-full p-1.5 border font-bold rounded-lg text-[11px] font-mono outline-none ${
-                  effectiveDue > 0
+                  Math.abs(effectiveDue) > 0.005
                     ? 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
                     : 'bg-surface border-border text-text-muted'
                 }`}
@@ -1881,10 +2078,12 @@ export const POSTab: React.FC<POSTabProps> = ({
           <header className="flex items-start justify-between gap-4 border-b border-border px-4 py-3 sm:px-6">
             <div>
               <h2 id="pos-bill-preview-title" className="text-base font-bold sm:text-lg">
-                Review Bill Before Checkout
+                {returnOfSaleId ? 'Review Return / Exchange' : 'Review Bill Before Checkout'}
               </h2>
               <p className="mt-1 text-xs text-text-muted">
-                Check every item, batch, expiry and price. Nothing is billed until you confirm.
+                {returnOfSaleId
+                  ? `Original invoice ${returnOfInvoiceNo}. Check returned quantities, replacement items, and settlement before confirming.`
+                  : 'Check every item, batch, expiry and price. Nothing is billed until you confirm.'}
               </p>
             </div>
             <button
@@ -1914,9 +2113,9 @@ export const POSTab: React.FC<POSTabProps> = ({
               </div>
               <div>
                 <span className="block text-[10px] font-semibold uppercase text-text-muted">Payment</span>
-                <span className="font-semibold">
-                  {payMode === 'CUSTOM' ? customPayMode.trim() || 'Other' : payMode}
-                  {` · Paid ${currencySymbol}${effectivePaid.toFixed(2)}`}
+                    <span className="font-semibold">
+                      {resolvedPayMode === 'CUSTOM' ? customPayMode.trim() || 'Other' : resolvedPayMode}
+                      {` · ${isRefundTotal ? 'Refunding' : 'Collecting'} ${currencySymbol}${Math.abs(effectivePaid).toFixed(2)}`}
                 </span>
               </div>
             </div>
@@ -1939,7 +2138,7 @@ export const POSTab: React.FC<POSTabProps> = ({
                 <tbody className="divide-y divide-border">
                   {cart.map(item => {
                     const line = getBilledInvoiceItem(item);
-                    const lineDiscount = Number((line.total * safeDiscountPercent / 100).toFixed(2));
+                    const lineDiscount = item.isReturn ? 0 : Number((line.total * safeDiscountPercent / 100).toFixed(2));
                     const netAmount = Number((line.total - lineDiscount).toFixed(2));
                     const itemId = item.itemId || item.medicineId || item.id || '';
                     const isMedicineItem = medicinesById.has(itemId);
@@ -1968,7 +2167,9 @@ export const POSTab: React.FC<POSTabProps> = ({
                           {isMedicineItem && tabsPerStrip > 1 && <span className="ml-1 text-text-muted">/ strip</span>}
                         </td>
                         <td className="whitespace-nowrap p-2.5 text-right">{Number(item.gst) ? `${item.gst}%` : '—'}</td>
-                        <td className="whitespace-nowrap p-2.5 text-right">{safeDiscountPercent}%</td>
+                        <td className="whitespace-nowrap p-2.5 text-right">
+                          {item.isReturn ? 'Original' : `${safeDiscountPercent}%`}
+                        </td>
                         <td className="whitespace-nowrap p-2.5 text-right font-mono">
                           {currencySymbol}{formatInvoiceItemRate(line)}
                           {getBilledUnitName(item) === 'tablets' && <span className="ml-1 text-text-muted">/ tab</span>}
@@ -1990,23 +2191,27 @@ export const POSTab: React.FC<POSTabProps> = ({
                   <span className="font-mono font-semibold">{currencySymbol}{subtotal.toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <span className="text-text-muted">Discount ({safeDiscountPercent}%)</span>
+                  <span className="text-text-muted">
+                    {returnOfSaleId ? `Replacement discount (${safeDiscountPercent}%)` : `Discount (${safeDiscountPercent}%)`}
+                  </span>
                   <span className="font-mono font-semibold">−{currencySymbol}{discountAmount.toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between gap-4 border-t border-border pt-1.5 text-sm font-bold">
-                  <span>Grand Total</span>
-                  <span className="font-mono text-success">{currencySymbol}{grandTotal.toFixed(2)}</span>
+                  <span>{isRefundTotal ? 'Refund to patient' : returnOfSaleId ? 'Exchange balance' : 'Grand Total'}</span>
+                  <span className={`font-mono ${isRefundTotal ? 'text-rose-600 dark:text-rose-400' : 'text-success'}`}>
+                    {currencySymbol}{Math.abs(grandTotal).toFixed(2)}
+                  </span>
                 </div>
               </div>
               <div className="space-y-1 text-xs">
                 <div className="flex justify-between gap-4">
-                  <span className="text-text-muted">Paid</span>
-                  <span className="font-mono font-semibold">{currencySymbol}{effectivePaid.toFixed(2)}</span>
+                  <span className="text-text-muted">{isRefundTotal ? 'Refunded' : 'Collected'}</span>
+                  <span className="font-mono font-semibold">{currencySymbol}{Math.abs(effectivePaid).toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <span className="text-text-muted">Due</span>
-                  <span className={`font-mono font-semibold ${effectiveDue > 0 ? 'text-rose-600 dark:text-rose-400' : ''}`}>
-                    {currencySymbol}{effectiveDue.toFixed(2)}
+                  <span className="text-text-muted">{effectiveDue < -0.005 ? 'Refund remaining' : 'Balance due'}</span>
+                  <span className={`font-mono font-semibold ${Math.abs(effectiveDue) > 0.005 ? 'text-rose-600 dark:text-rose-400' : ''}`}>
+                    {currencySymbol}{Math.abs(effectiveDue).toFixed(2)}
                   </span>
                 </div>
               </div>
@@ -2029,7 +2234,7 @@ export const POSTab: React.FC<POSTabProps> = ({
               className="flex items-center justify-center gap-2 rounded-xl border border-success bg-success px-4 py-2 text-xs font-bold text-primary-foreground transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Printer className="h-4 w-4" />
-              Generate &amp; Print Bill
+              {returnOfSaleId ? 'Generate Return & Print' : 'Generate & Print Bill'}
             </button>
           </footer>
         </section>
@@ -2046,5 +2251,7 @@ export const POSTab: React.FC<POSTabProps> = ({
           hidden
         />
       ))}
+      </>
+    )}
   </>;
 };

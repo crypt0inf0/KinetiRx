@@ -18,6 +18,10 @@ function moneyFor(currencySymbol: string) {
   return (n: number): string => `${currencySymbol} ${n.toFixed(2)}`;
 }
 
+function getDiscountAmount(invoice: InvoicePrintData): number {
+  return invoice.discountAmount ?? invoice.subtotal * (invoice.discountPercent / 100);
+}
+
 export function formatInvoiceItemRate(item: InvoicePrintData['items'][number]): string {
   const rate = Math.abs(item.price);
   const roundedLineTotal = Number((item.qty * Number(rate.toFixed(2))).toFixed(2));
@@ -37,6 +41,7 @@ export function formatInvoiceItemRate(item: InvoicePrintData['items'][number]): 
 // browser's native print dialog.
 function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widthMm: 58 | 80): string {
   const money = moneyFor(getCurrencySymbol(config.currency));
+  const isReturn = Boolean(invoice.returnOfInvoiceNo);
   const fontSize = widthMm === 58 ? '10.5px' : '11.5px';
   const itemRows = invoice.items
     .map(
@@ -56,7 +61,7 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
 <html>
 <head>
 <meta charset="utf-8" />
-<title>Receipt ${esc(invoice.invNo)}</title>
+<title>${isReturn ? 'Return' : 'Receipt'} ${esc(invoice.invNo)}</title>
 <style>
   html { margin: 0; }
   body {
@@ -89,7 +94,8 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
   <div class="center small">DL: ${esc(config.dl)} | GSTIN: ${esc(config.gst)}</div>
   <div class="divider"></div>
   <table>
-    <tr><td>Inv#</td><td style="text-align:right;">${esc(invoice.invNo)}</td></tr>
+    <tr><td>${isReturn ? 'Return#' : 'Inv#'}</td><td style="text-align:right;">${esc(invoice.invNo)}</td></tr>
+    ${isReturn ? `<tr><td>Original Inv#</td><td style="text-align:right;">${esc(invoice.returnOfInvoiceNo || '')}</td></tr>` : ''}
     <tr><td>Date</td><td style="text-align:right;">${esc(invoice.date)}</td></tr>
     <tr><td>Patient</td><td style="text-align:right;">${esc(invoice.patientName)}</td></tr>
     <tr><td>Doctor</td><td style="text-align:right;">${esc(invoice.doctor)}</td></tr>
@@ -100,15 +106,15 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
   <div class="divider"></div>
   <table class="totals">
     <tr><td>Sub-Total</td><td style="text-align:right;">${money(invoice.subtotal)}</td></tr>
-    ${invoice.discountPercent > 0
-      ? `<tr><td>Discount (${invoice.discountPercent}%)</td><td style="text-align:right;">-${money(invoice.subtotal * (invoice.discountPercent / 100))}</td></tr>`
+    ${getDiscountAmount(invoice) > 0
+      ? `<tr><td>Discount</td><td style="text-align:right;">-${money(getDiscountAmount(invoice))}</td></tr>`
       : ''}
     <tr class="bold" style="font-size:${widthMm === 58 ? '11.5px' : '12.5px'};">
-      <td>Grand Total</td><td style="text-align:right;">${money(invoice.grandTotal)}</td>
+      <td>${invoice.grandTotal < 0 ? 'Refund Total' : isReturn ? 'Exchange Balance' : 'Grand Total'}</td><td style="text-align:right;">${money(Math.abs(invoice.grandTotal))}</td>
     </tr>
-    <tr><td>Paid</td><td style="text-align:right;">${money(invoice.paidAmount)}</td></tr>
-    ${invoice.dueAmount > 0
-      ? `<tr class="bold"><td>Due</td><td style="text-align:right;">${money(invoice.dueAmount)}</td></tr>`
+    <tr><td>${invoice.paidAmount < 0 ? 'Refunded' : 'Paid'}</td><td style="text-align:right;">${money(Math.abs(invoice.paidAmount))}</td></tr>
+    ${Math.abs(invoice.dueAmount) > 0.005
+      ? `<tr class="bold"><td>${invoice.dueAmount < 0 ? 'Refund Remaining' : 'Due'}</td><td style="text-align:right;">${money(Math.abs(invoice.dueAmount))}</td></tr>`
       : ''}
   </table>
   <div class="divider"></div>
@@ -125,6 +131,7 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
 // of the printed page). Rebuilt here from data with real CSS rules instead.
 function buildA4Html(config: InvoiceConfig, invoice: InvoicePrintData): string {
   const currencySymbol = getCurrencySymbol(config.currency);
+  const isReturn = Boolean(invoice.returnOfInvoiceNo);
   const itemRows = invoice.items
     .map(
       (it, idx) => `
@@ -178,8 +185,9 @@ function buildA4Html(config: InvoiceConfig, invoice: InvoicePrintData): string {
         <div class="shop-sub">${esc(config.addr)} • ${esc(config.phone)}</div>
       </div>
       <div class="meta">
-        <span class="badge">Tax Invoice / Cash Memo</span>
+        <span class="badge">${isReturn ? 'Return / Exchange Memo' : 'Tax Invoice / Cash Memo'}</span>
         <div class="inv-no">${esc(invoice.invNo)}</div>
+        ${isReturn ? `<div class="shop-sub">Original invoice: ${esc(invoice.returnOfInvoiceNo || '')}</div>` : ''}
         <div class="shop-sub">Date: ${esc(invoice.date)}</div>
       </div>
     </div>
@@ -221,13 +229,13 @@ function buildA4Html(config: InvoiceConfig, invoice: InvoicePrintData): string {
       </div>
       <div class="totals">
         <div class="row"><span>Sub-Total:</span><span>${currencySymbol} ${invoice.subtotal.toFixed(2)}</span></div>
-        ${invoice.discountPercent > 0
-          ? `<div class="row" style="color:#4338ca;font-weight:700;"><span>Discount (${invoice.discountPercent}%):</span><span>- ${currencySymbol} ${(invoice.subtotal * (invoice.discountPercent / 100)).toFixed(2)}</span></div>`
+        ${getDiscountAmount(invoice) > 0
+          ? `<div class="row" style="color:#4338ca;font-weight:700;"><span>Discount:</span><span>- ${currencySymbol} ${getDiscountAmount(invoice).toFixed(2)}</span></div>`
           : ''}
-        <div class="grand"><span>Grand Total:</span><span>${currencySymbol} ${invoice.grandTotal.toFixed(2)}</span></div>
-        <div class="row paid"><span>Paid:</span><span>${currencySymbol} ${invoice.paidAmount.toFixed(2)}</span></div>
-        ${invoice.dueAmount > 0
-          ? `<div class="row due" style="border-top:1px dashed #fca5a5;padding-top:2px;"><span>Due Balance:</span><span>${currencySymbol} ${invoice.dueAmount.toFixed(2)}</span></div>`
+        <div class="grand"><span>${invoice.grandTotal < 0 ? 'Refund Total:' : isReturn ? 'Exchange Balance:' : 'Grand Total:'}</span><span>${currencySymbol} ${Math.abs(invoice.grandTotal).toFixed(2)}</span></div>
+        <div class="row paid"><span>${invoice.paidAmount < 0 ? 'Refunded:' : 'Paid:'}</span><span>${currencySymbol} ${Math.abs(invoice.paidAmount).toFixed(2)}</span></div>
+        ${Math.abs(invoice.dueAmount) > 0.005
+          ? `<div class="row due" style="border-top:1px dashed #fca5a5;padding-top:2px;"><span>${invoice.dueAmount < 0 ? 'Refund Remaining:' : 'Due Balance:'}</span><span>${currencySymbol} ${Math.abs(invoice.dueAmount).toFixed(2)}</span></div>`
           : ''}
       </div>
     </div>

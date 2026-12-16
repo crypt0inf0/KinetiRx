@@ -313,10 +313,12 @@ export function salesRecordToInvoicePrintData(s: SalesRecord): InvoicePrintData 
     doctor: s.doctor || 'Self Prescribed / OTC',
     items: items,
     subtotal: subtotalVal,
+    discountAmount: s.discountAmount,
     discountPercent: s.discountPercent || 0,
     grandTotal: totalVal,
     paidAmount: Number(s.paidAmount !== undefined ? s.paidAmount : totalVal),
     dueAmount: Number(s.dueAmount !== undefined ? s.dueAmount : 0),
     paymentMode: s.mode || 'Cash',
+    returnOfInvoiceNo: s.returnOfInvoiceNo,
   };
 }

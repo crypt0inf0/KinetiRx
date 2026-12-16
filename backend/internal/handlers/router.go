@@ -101,8 +101,8 @@ func RegisterRoutes(r *gin.Engine, d *Deps) {
 		// Sales (POS invoices) — append-mostly: list/get/create only
 		sales := authed.Group("/sales")
 		{
-			sales.GET("", middleware.RequirePermission(models.TabType("daily-sales")), d.ListSales)
-			sales.GET("/:id", middleware.RequirePermission(models.TabType("daily-sales")), d.GetSale)
+			sales.GET("", middleware.RequireAnyPermission(models.TabType("daily-sales"), models.TabType("pos")), d.ListSales)
+			sales.GET("/:id", middleware.RequireAnyPermission(models.TabType("daily-sales"), models.TabType("pos")), d.GetSale)
 			sales.POST("", middleware.RequirePermission(models.TabType("pos")), d.CreateSale)
 		}
 

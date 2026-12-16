@@ -155,6 +155,27 @@ func RequirePermission(tab models.TabType) gin.HandlerFunc {
 	}
 }
 
+// RequireAnyPermission authorizes admins or employees with at least one of
+// the supplied tab permissions.
+func RequireAnyPermission(tabs ...models.TabType) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if Role(c) == "admin" {
+			c.Next()
+			return
+		}
+		permissions := Permissions(c)
+		for _, permission := range permissions {
+			for _, tab := range tabs {
+				if permission == string(tab) {
+					c.Next()
+					return
+				}
+			}
+		}
+		httpx.Forbidden(c, "You do not have permission to access this resource")
+	}
+}
+
 // RequireAdmin authorizes the request only if the authenticated employee has
 // the admin role. Used for the most sensitive routes (employee management,
 // system reset).

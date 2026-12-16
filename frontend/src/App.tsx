@@ -1003,6 +1003,8 @@ export function App() {
                 invoiceConfig={invoiceConfig}
                 salesHistory={salesHistory}
                 setSalesHistory={setSalesHistory}
+                setSalesHistoryRaw={setSalesHistoryRaw}
+                createSale={sale => salesApi.create(sale)}
                 dailyRegister={dailyRegister}
                 setDailyRegister={setDailyRegister}
                 patientsDue={patientsDue}

@@ -266,8 +266,8 @@ sales records (e.g. a return), preserving an audit trail.
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
-| GET | `/api/sales?date=YYYY-MM-DD&patientId=...` | `daily-sales` | List, optionally filtered |
-| GET | `/api/sales/:id` | `daily-sales` | Get one sale |
+| GET | `/api/sales?date=YYYY-MM-DD&patientId=...` | `daily-sales` or `pos` | List, optionally filtered |
+| GET | `/api/sales/:id` | `daily-sales` or `pos` | Get one sale |
 | POST | `/api/sales` | `pos` | Create a sale |
 
 ```json
@@ -280,14 +280,28 @@ sales records (e.g. a return), preserving an audit trail.
   "name": "string | null",
   "patient": "string | null",
   "patientId": "string | null (FK -> patients.id, ON DELETE SET NULL)",
+  "returnOfSaleId": "string | null (original sale id for a return/exchange)",
+  "returnOfInvoiceNo": "string | null",
   "phone": "string | null",
   "items": "string | null",
   "qty": "string | null",
   "amt": 0,
   "total": 0,
   "mode": "string (required, e.g. cash/upi/card)",
-  "itemsDetail": [{ "name": "string", "qty": 0, "price": 0, "total": 0 }],
+  "itemsDetail": [{
+    "lineId": "string | optional",
+    "sourceLineId": "string | optional (required on returned lines)",
+    "itemId": "string | optional",
+    "unitType": "strip | loose | return | optional",
+    "tabsPerStrip": 0,
+    "batch": "string | optional",
+    "name": "string",
+    "qty": 0,
+    "price": 0,
+    "total": 0
+  }],
   "subtotal": 0,
+  "discountAmount": 0,
   "discountPercent": 0,
   "doctor": "string | null",
   "address": "string | null",
@@ -299,6 +313,17 @@ sales records (e.g. a return), preserving an audit trail.
 ```
 If `patientId` is supplied but doesn't reference an existing patient, the
 insert fails with `409 conflict` (foreign key violation).
+
+Returns and exchanges are append-only sales records linked with
+`returnOfSaleId`. Returned item quantities are negative and must include the
+original item's `sourceLineId`; positive lines in the same record represent
+replacement purchases. The server locks the original invoice while checking
+that cumulative return quantities do not exceed invoiced quantities, then
+creates the return record in the same transaction. The return price is
+calculated from the original invoice line and its discount, not trusted from
+the client. New POS invoices include item and batch metadata. Older invoices
+without that metadata require the cashier to select the matching inventory
+medicine and batch before returning an item.
 
 ---
 

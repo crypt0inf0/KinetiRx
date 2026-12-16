@@ -132,8 +132,17 @@ export interface SalesRecord {
     total: number;
     hsn?: string;
     gst?: number;
+    lineId?: string;
+    sourceLineId?: string;
+    itemId?: string;
+    unitType?: 'strip' | 'loose' | 'return';
+    tabsPerStrip?: number;
+    batch?: string;
   }>;
+  returnOfSaleId?: string;
+  returnOfInvoiceNo?: string;
   subtotal?: number;
+  discountAmount?: number;
   discountPercent?: number;
   doctor?: string;
   address?: string;
@@ -306,6 +315,9 @@ export interface CartItem {
   looseUnits?: number;
   tabsPerStrip?: number;
   totalPrice?: number;
+  isReturn?: boolean;
+  sourceLineId?: string;
+  returnableQty?: number;
 }
 
 export interface InvoicePrintData {
@@ -322,13 +334,23 @@ export interface InvoicePrintData {
     qty: number;
     price: number;
     total: number;
+    hsn?: string;
+    gst?: number;
+    lineId?: string;
+    sourceLineId?: string;
+    itemId?: string;
+    unitType?: 'strip' | 'loose' | 'return';
+    tabsPerStrip?: number;
+    batch?: string;
   }>;
   subtotal: number;
+  discountAmount?: number;
   discountPercent: number;
   grandTotal: number;
   paidAmount: number;
   dueAmount: number;
   paymentMode: string;
+  returnOfInvoiceNo?: string;
 }
 
 export interface OrganizationOnboardingData {
