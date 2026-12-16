@@ -188,15 +188,17 @@ try {
         if (!$ready) { throw 'The local PostgreSQL service did not become ready. See install.log.' }
 
         $env:PGPASSWORD = $secrets.PostgresPassword
-        $roleExists = (& $psql -h 127.0.0.1 -p $port -U postgres -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'kinetirx_app'").Trim()
+        $roleQueryOutput = & $psql -h 127.0.0.1 -p $port -U postgres -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'kinetirx_app'"
         if ($LASTEXITCODE -ne 0) { throw 'Could not inspect local PostgreSQL roles.' }
+        $roleExists = ($roleQueryOutput -join '').Trim()
         if ($roleExists -ne '1') {
             & $psql -h 127.0.0.1 -p $port -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE kinetirx_app LOGIN PASSWORD '$($secrets.AppPassword)'"
             if ($LASTEXITCODE -ne 0) { throw 'Could not create the KinetiRx database role.' }
         }
 
-        $databaseExists = (& $psql -h 127.0.0.1 -p $port -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'kinetirx'").Trim()
+        $databaseQueryOutput = & $psql -h 127.0.0.1 -p $port -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'kinetirx'"
         if ($LASTEXITCODE -ne 0) { throw 'Could not inspect local PostgreSQL databases.' }
+        $databaseExists = ($databaseQueryOutput -join '').Trim()
         if ($databaseExists -ne '1') {
             & $psql -h 127.0.0.1 -p $port -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE kinetirx OWNER kinetirx_app'
             if ($LASTEXITCODE -ne 0) { throw 'Could not create the KinetiRx database.' }
