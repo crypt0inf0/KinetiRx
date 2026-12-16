@@ -45,7 +45,7 @@ import { BarcodeModal } from '../modals/BarcodeModal';
 import { getCurrencySymbol } from '../../utils/currency';
 import { SearchClearButton } from '../SearchClearButton';
 import { POSReturnsPanel } from './POSReturnsPanel';
-import { formatInvoiceItemRate } from '../../utils/receiptPrint';
+import { formatInvoiceItemRate, resolveInvoiceHeading, resolveInvoiceTerms, resolveWhatsAppGroupLink } from '../../utils/receiptPrint';
 import {
   cleanPhoneNumber,
   formatPatientId,
@@ -1074,9 +1074,11 @@ export const POSTab: React.FC<POSTabProps> = ({
     }).join('\n');
     const balanceLabel = effectiveDue < -0.005 ? 'REFUND BALANCE' : 'DUE BALANCE';
     const totalLabel = isRefundTotal ? 'REFUND TO PATIENT' : returnOfSaleId ? 'EXCHANGE BALANCE' : 'GRAND TOTAL';
-    const messageTitle = returnOfSaleId ? 'RETURN / EXCHANGE MEMO' : 'TAX INVOICE / CASH MEMO';
+    const messageTitle = resolveInvoiceHeading(invoiceConfig, Boolean(returnOfSaleId));
+    const invoiceTerms = resolveInvoiceTerms(invoiceConfig);
+    const waGroupLink = resolveWhatsAppGroupLink(invoiceConfig);
     const paymentLabel = isRefundTotal ? 'REFUNDED' : 'PAID';
-    const msg = `*${messageTitle}*\n*${invoiceConfig.name}*\n${invoiceConfig.addr}\nPh: ${invoiceConfig.phone}\n${invoiceConfig.dl ? `DL: ${invoiceConfig.dl}\n` : ''}${invoiceConfig.gst ? `GSTIN: ${invoiceConfig.gst}\n` : ''}${returnOfSaleId ? `\n*Original invoice:* ${returnOfInvoiceNo}\n` : '\n'}----------------------------------\n*Patient:* ${patientName || 'Customer'} (ID: ${formatPatientId(patientId)})\n*Doctor:* ${docSelect === 'CUSTOM' ? customDoc : docSelect}\n*Date:* ${new Date().toISOString().slice(0, 10)}\n----------------------------------\n*ITEMS:*\n${itemsSummary}\n----------------------------------\n*Sub-Total:* ${currencySymbol}${subtotal.toFixed(2)}\n*Discount:* -${currencySymbol}${discountAmount.toFixed(2)}\n*${totalLabel}:* ${currencySymbol}${Math.abs(grandTotal).toFixed(2)}\n*${paymentLabel} (${resolvedPayMode}):* ${currencySymbol}${Math.abs(effectivePaid).toFixed(2)}\n${Math.abs(effectiveDue) > 0.005 ? `*${balanceLabel}:* ${currencySymbol}${Math.abs(effectiveDue).toFixed(2)}\n` : ''}\n${invoiceConfig.terms}\n\nJoin WhatsApp Updates: ${invoiceConfig.waGroup}\n_Thank you for choosing ${invoiceConfig.name}!_`;
+    const msg = `${messageTitle ? `*${messageTitle}*\n` : ''}*${invoiceConfig.name}*\n${invoiceConfig.addr}\nPh: ${invoiceConfig.phone}\n${invoiceConfig.dl ? `DL: ${invoiceConfig.dl}\n` : ''}${invoiceConfig.gst ? `GSTIN: ${invoiceConfig.gst}\n` : ''}${returnOfSaleId ? `\n*Original invoice:* ${returnOfInvoiceNo}\n` : '\n'}----------------------------------\n*Patient:* ${patientName || 'Customer'} (ID: ${formatPatientId(patientId)})\n*Doctor:* ${docSelect === 'CUSTOM' ? customDoc : docSelect}\n*Date:* ${new Date().toISOString().slice(0, 10)}\n----------------------------------\n*ITEMS:*\n${itemsSummary}\n----------------------------------\n*Sub-Total:* ${currencySymbol}${subtotal.toFixed(2)}\n*Discount:* -${currencySymbol}${discountAmount.toFixed(2)}\n*${totalLabel}:* ${currencySymbol}${Math.abs(grandTotal).toFixed(2)}\n*${paymentLabel} (${resolvedPayMode}):* ${currencySymbol}${Math.abs(effectivePaid).toFixed(2)}\n${Math.abs(effectiveDue) > 0.005 ? `*${balanceLabel}:* ${currencySymbol}${Math.abs(effectiveDue).toFixed(2)}\n` : ''}\n${invoiceTerms ? `${invoiceTerms}\n\n` : ''}${waGroupLink ? `Join WhatsApp Updates: ${waGroupLink}\n` : ''}_Thank you for choosing ${invoiceConfig.name}!_`;
 
     const url = `https://api.whatsapp.com/send?phone=${formatted}&text=${encodeURIComponent(msg)}`;
     window.open(url, '_blank');
@@ -1092,7 +1094,9 @@ export const POSTab: React.FC<POSTabProps> = ({
       alert('Please enter a valid 10-digit phone number!');
       return;
     }
-    const msg = `Hello ${patientName || 'Customer'},\nJoin our official WhatsApp channel for health updates, doctor schedules, and medicine discounts at ${invoiceConfig.name}:\n${invoiceConfig.waGroup}\nThank you for choosing us!`;
+    const waGroupLink = resolveWhatsAppGroupLink(invoiceConfig);
+    if (!waGroupLink) return;
+    const msg = `Hello ${patientName || 'Customer'},\nJoin our official WhatsApp channel for health updates, doctor schedules, and medicine discounts at ${invoiceConfig.name}:\n${waGroupLink}\nThank you for choosing us!`;
     const url = `https://api.whatsapp.com/send?phone=${formatted}&text=${encodeURIComponent(msg)}`;
     window.open(url, '_blank');
   };
@@ -1297,14 +1301,16 @@ export const POSTab: React.FC<POSTabProps> = ({
               <span>Patient & Doctor Information</span>
             </h4>
             <div className="flex items-center gap-2">
-              <button
-                id="btn-pos-wa-invite"
-                type="button"
-                onClick={handleSendWhatsAppInvite}
-                className="text-emerald-700 dark:text-emerald-300 bg-emerald-500/20 border border-emerald-500/30 px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-emerald-500/30 flex items-center gap-1.5 transition backdrop-blur-md cursor-pointer"
-              >
-                <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> WhatsApp Channel
-              </button>
+              {resolveWhatsAppGroupLink(invoiceConfig) && (
+                <button
+                  id="btn-pos-wa-invite"
+                  type="button"
+                  onClick={handleSendWhatsAppInvite}
+                  className="text-emerald-700 dark:text-emerald-300 bg-emerald-500/20 border border-emerald-500/30 px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-emerald-500/30 flex items-center gap-1.5 transition backdrop-blur-md cursor-pointer"
+                >
+                  <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> WhatsApp Channel
+                </button>
+              )}
             </div>
           </div>
 

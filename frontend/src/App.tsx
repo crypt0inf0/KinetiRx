@@ -201,8 +201,12 @@ const emptyInvoiceConfig: InvoiceConfig = {
   gst: '',
   phone: '',
   waGroup: '',
+  showWaGroup: true,
   addr: '',
-  terms: '',
+  terms: '* Medicines once sold will not be returned without cash memo.',
+  invoiceTitle: 'TAX INVOICE / CASH MEMO',
+  showInvoiceTitle: false,
+  showTerms: true,
 };
 
 export function App() {
@@ -579,9 +583,11 @@ export function App() {
         pharmacist: onboardingData.pharmacistName?.trim() || 'Registered Pharmacist',
         currency: onboardingData.currency?.trim() || 'INR',
         waGroup: '',
-        terms:
-          onboardingData.welcomeNotes?.trim() ||
-          'Goods once sold cannot be returned without original cash receipt. Computerized invoice.',
+        showWaGroup: true,
+        terms: onboardingData.welcomeNotes?.trim() || '* Medicines once sold will not be returned without cash memo.',
+        invoiceTitle: 'TAX INVOICE / CASH MEMO',
+        showInvoiceTitle: Boolean(onboardingData.gstin?.trim()),
+        showTerms: true,
         retentionMonths: 6,
         autoPurgeOldInvoices: false,
         logoUrl: '',
@@ -930,7 +936,7 @@ export function App() {
                   setUniversalModalType('patient_cv');
                 }}
                 shopName={invoiceConfig.name}
-                waGroupLink={invoiceConfig.waGroup}
+                waGroupLink={invoiceConfig.showWaGroup === false ? '' : invoiceConfig.waGroup}
               />
             )}
 

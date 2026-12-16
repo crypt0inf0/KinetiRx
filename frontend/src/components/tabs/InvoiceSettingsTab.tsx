@@ -34,7 +34,7 @@ import {
   formatWhatsAppPhone,
   salesRecordToInvoicePrintData,
 } from '../../utils/exportCsv';
-import { PrinterFormat, resolvePrinterFormat } from '../../utils/receiptPrint';
+import { PrinterFormat, resolveInvoiceTerms, resolvePrinterFormat, resolveWhatsAppGroupLink } from '../../utils/receiptPrint';
 import { CURRENCY_OPTIONS, getCurrencySymbol } from '../../utils/currency';
 import { isPuterOcrEnabled, setPuterOcrEnabled } from '../../utils/puterOcr';
 import { AIProviderPanel } from '../AIProviderPanel';
@@ -64,7 +64,14 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
   onPrintInvoice,
   onNavigateToReset,
 }) => {
-  const [formData, setFormData] = useState<InvoiceConfig>(invoiceConfig);
+  const [formData, setFormData] = useState<InvoiceConfig>(() => ({
+    ...invoiceConfig,
+    terms: invoiceConfig.terms || '* Medicines once sold will not be returned without cash memo.',
+    showWaGroup: invoiceConfig.showWaGroup ?? true,
+    invoiceTitle: invoiceConfig.invoiceTitle || 'TAX INVOICE / CASH MEMO',
+    showInvoiceTitle: invoiceConfig.showInvoiceTitle ?? Boolean(invoiceConfig.gst.trim()),
+    showTerms: invoiceConfig.showTerms ?? true,
+  }));
   const currencySymbol = getCurrencySymbol(invoiceConfig.currency);
   const [purgeNotice, setPurgeNotice] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -333,7 +340,9 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
     const invNumber = s.inv || s.invoiceNo || `INV-${s.id}`;
     const patientName = s.cust || s.patient || s.name || 'Customer';
     const totalAmt = Number(s.total || s.amt || 0).toFixed(2);
-    const msg = `*INVOICE COPY #${invNumber}*\n*${invoiceConfig.name}*\n${invoiceConfig.addr}\nPh: ${invoiceConfig.phone}\n----------------------------------\n*Patient:* ${patientName}\n*Date:* ${s.date}\n*Items:* ${s.items || s.name}\n*Amount:* ${currencySymbol}${totalAmt}\n*Payment Mode:* ${s.mode}\n----------------------------------\n${invoiceConfig.terms}\n\nJoin WhatsApp Channel: ${invoiceConfig.waGroup}`;
+    const terms = resolveInvoiceTerms(invoiceConfig);
+    const waGroupLink = resolveWhatsAppGroupLink(invoiceConfig);
+    const msg = `*INVOICE COPY #${invNumber}*\n*${invoiceConfig.name}*\n${invoiceConfig.addr}\nPh: ${invoiceConfig.phone}\n----------------------------------\n*Patient:* ${patientName}\n*Date:* ${s.date}\n*Items:* ${s.items || s.name}\n*Amount:* ${currencySymbol}${totalAmt}\n*Payment Mode:* ${s.mode}\n----------------------------------\n${terms ? `${terms}\n\n` : ''}${waGroupLink ? `Join WhatsApp Channel: ${waGroupLink}` : ''}`;
 
     const url = `https://api.whatsapp.com/send?phone=${formatted}&text=${encodeURIComponent(msg)}`;
     window.open(url, '_blank');
@@ -881,7 +890,6 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
                 value={formData.name}
                 onChange={e => setFormData({ ...formData, name: e.target.value })}
                 className="w-full p-2.5 bg-surface border border-border rounded-xl font-bold text-text placeholder:text-text-muted outline-none focus:border-primary focus:bg-bg backdrop-blur-md"
-                required
               />
             </div>
 
@@ -895,7 +903,6 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
                 value={formData.dl}
                 onChange={e => setFormData({ ...formData, dl: e.target.value })}
                 className="w-full p-2.5 bg-surface border border-border rounded-xl font-mono text-text placeholder:text-text-muted outline-none focus:border-primary focus:bg-bg backdrop-blur-md"
-                required
               />
             </div>
 
@@ -909,8 +916,31 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
                 value={formData.gst}
                 onChange={e => setFormData({ ...formData, gst: e.target.value })}
                 className="w-full p-2.5 bg-surface border border-border rounded-xl font-mono text-text placeholder:text-text-muted outline-none focus:border-primary focus:bg-bg backdrop-blur-md"
-                required
               />
+            </div>
+
+            <div className="md:col-span-2 space-y-2">
+              <label className="font-medium text-text-muted block">Invoice Heading</label>
+              <input
+                type="text"
+                id="inv-cfg-invoice-title"
+                value={formData.invoiceTitle || 'TAX INVOICE / CASH MEMO'}
+                onChange={e => setFormData({ ...formData, invoiceTitle: e.target.value })}
+                className="w-full p-2.5 bg-surface border border-border rounded-xl text-text placeholder:text-text-muted outline-none focus:border-primary focus:bg-bg"
+              />
+              <label className="flex items-center gap-2 text-text-muted cursor-pointer">
+                <input
+                  type="checkbox"
+                  id="inv-cfg-show-invoice-title"
+                  checked={formData.showInvoiceTitle ?? Boolean(formData.gst.trim())}
+                  onChange={e => setFormData({ ...formData, showInvoiceTitle: e.target.checked })}
+                  className="h-4 w-4 accent-primary"
+                />
+                <span>Show heading on invoices</span>
+              </label>
+              {!formData.gst.trim() && (
+                <p className="text-[10px] text-text-muted">Defaults to hidden when GSTIN is blank; you can enable it manually.</p>
+              )}
             </div>
 
             <div>
@@ -923,7 +953,6 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
                 value={formData.phone}
                 onChange={e => setFormData({ ...formData, phone: e.target.value })}
                 className="w-full p-2.5 bg-surface border border-border rounded-xl font-mono text-text placeholder:text-text-muted outline-none focus:border-primary focus:bg-bg backdrop-blur-md"
-                required
               />
             </div>
 
@@ -969,10 +998,22 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
             </div>
 
             <div className="md:col-span-2">
-              <label className="font-medium text-emerald-700 dark:text-emerald-300 block mb-1 flex items-center gap-1.5">
-                <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                WhatsApp Group Invite Link
-              </label>
+              <div className="flex items-center justify-between gap-3 flex-wrap mb-2">
+                <label className="font-medium text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                  <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  WhatsApp Group Invite Link
+                </label>
+                <label className="flex items-center gap-2 text-text-muted cursor-pointer">
+                  <input
+                    type="checkbox"
+                    id="inv-cfg-show-wagroup"
+                    checked={formData.showWaGroup !== false}
+                    onChange={e => setFormData({ ...formData, showWaGroup: e.target.checked })}
+                    className="h-4 w-4 accent-primary"
+                  />
+                  <span>Enable group invite link</span>
+                </label>
+              </div>
               <input
                 type="text"
                 id="inv-cfg-wagroup"
@@ -980,7 +1021,6 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
                 onChange={e => setFormData({ ...formData, waGroup: e.target.value })}
                 className="w-full p-2.5 border border-emerald-500/30 bg-emerald-500/10 rounded-xl font-mono text-emerald-800 dark:text-emerald-200 outline-none focus:border-emerald-400 backdrop-blur-md"
                 placeholder="https://chat.whatsapp.com/your-invite-code"
-                required
               />
             </div>
 
@@ -994,21 +1034,27 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
                 value={formData.addr}
                 onChange={e => setFormData({ ...formData, addr: e.target.value })}
                 className="w-full p-2.5 bg-surface border border-border rounded-xl text-text placeholder:text-text-muted outline-none focus:border-primary focus:bg-bg backdrop-blur-md"
-                required
               />
             </div>
 
-            <div className="md:col-span-2">
-              <label className="font-medium text-text-muted block mb-1">
-                Bill Footer Terms & Conditions
+            <div className="md:col-span-2 space-y-2">
+              <label className="font-medium text-text-muted block">Bill Footer Terms & Conditions</label>
+              <label className="flex items-center gap-2 text-text-muted cursor-pointer">
+                <input
+                  type="checkbox"
+                  id="inv-cfg-show-terms"
+                  checked={formData.showTerms !== false}
+                  onChange={e => setFormData({ ...formData, showTerms: e.target.checked })}
+                  className="h-4 w-4 accent-primary"
+                />
+                <span>Show terms on invoices</span>
               </label>
-              <input
-                type="text"
+              <textarea
                 id="inv-cfg-terms"
+                rows={2}
                 value={formData.terms}
                 onChange={e => setFormData({ ...formData, terms: e.target.value })}
-                className="w-full p-2.5 bg-surface border border-border rounded-xl text-text placeholder:text-text-muted outline-none focus:border-primary focus:bg-bg backdrop-blur-md"
-                required
+                className="w-full p-2.5 bg-surface border border-border rounded-xl text-text placeholder:text-text-muted outline-none focus:border-primary focus:bg-bg"
               />
             </div>
           </div>

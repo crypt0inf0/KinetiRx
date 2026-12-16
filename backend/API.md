@@ -599,14 +599,19 @@ needs this to print invoices); `PUT` requires `invoice-settings` permission.
 
 ```json
 {
-  "name": "string (required)", "storeName": "string | null", "subtitle": "string | null",
-  "dl": "string", "gst": "string", "phone": "string", "waGroup": "string", "addr": "string", "terms": "string",
+  "name": "string", "storeName": "string | null", "subtitle": "string | null",
+  "dl": "string", "gst": "string", "phone": "string", "waGroup": "string", "showWaGroup": true,
+  "addr": "string", "terms": "string",
+  "invoiceTitle": "string", "showInvoiceTitle": false, "showTerms": true,
   "logoUrl": "string | null", "retentionMonths": 6, "retentionPolicyNotice": "string | null",
   "autoPurgeOldInvoices": true, "lastPurgeDate": "string | null",
   "director": "string | null", "pharmacist": "string | null", "currency": "string | null",
   "printerType": "string | null", "headerTheme": "string | null", "updatedAt": "..."
 }
 ```
+`showInvoiceTitle` defaults to true when a GSTIN is configured and false when it is blank;
+`showTerms` and `showWaGroup` default to true. All invoice business/contact fields may be blank.
+Visibility settings can be explicitly enabled or disabled in Invoice & WhatsApp Settings.
 
 ---
 

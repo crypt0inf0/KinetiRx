@@ -301,8 +301,12 @@ type InvoiceConfig struct {
 	Gst                   string    `json:"gst"`
 	Phone                 string    `json:"phone"`
 	WaGroup               string    `json:"waGroup"`
+	ShowWaGroup           bool      `json:"showWaGroup"`
 	Addr                  string    `json:"addr"`
 	Terms                 string    `json:"terms"`
+	InvoiceTitle          string    `json:"invoiceTitle"`
+	ShowInvoiceTitle      bool      `json:"showInvoiceTitle"`
+	ShowTerms             bool      `json:"showTerms"`
 	LogoUrl               *string   `json:"logoUrl,omitempty"`
 	RetentionMonths       *int      `json:"retentionMonths,omitempty"`
 	RetentionPolicyNotice *string   `json:"retentionPolicyNotice,omitempty"`

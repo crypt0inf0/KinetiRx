@@ -22,6 +22,21 @@ function getDiscountAmount(invoice: InvoicePrintData): number {
   return invoice.discountAmount ?? invoice.subtotal * (invoice.discountPercent / 100);
 }
 
+export function resolveInvoiceHeading(config: InvoiceConfig, isReturn = false): string {
+  if (!(config.showInvoiceTitle ?? Boolean(config.gst.trim()))) return '';
+  if (isReturn) return 'Return / Exchange Memo';
+  return config.invoiceTitle?.trim() || 'TAX INVOICE / CASH MEMO';
+}
+
+export function resolveInvoiceTerms(config: InvoiceConfig): string {
+  if (config.showTerms === false) return '';
+  return config.terms.trim() || '* Medicines once sold will not be returned without cash memo.';
+}
+
+export function resolveWhatsAppGroupLink(config: InvoiceConfig): string {
+  return config.showWaGroup === false ? '' : config.waGroup.trim();
+}
+
 export function formatInvoiceItemRate(item: InvoicePrintData['items'][number]): string {
   const rate = Math.abs(item.price);
   const roundedLineTotal = Number((item.qty * Number(rate.toFixed(2))).toFixed(2));
@@ -42,6 +57,13 @@ export function formatInvoiceItemRate(item: InvoicePrintData['items'][number]): 
 function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widthMm: 58 | 80): string {
   const money = moneyFor(getCurrencySymbol(config.currency));
   const isReturn = Boolean(invoice.returnOfInvoiceNo);
+  const invoiceHeading = resolveInvoiceHeading(config, isReturn);
+  const waGroupLink = resolveWhatsAppGroupLink(config);
+  const licenseDetails = [
+    config.dl.trim() ? `DL No: ${esc(config.dl.trim())}` : '',
+    config.gst.trim() ? `GSTIN: ${esc(config.gst.trim())}` : '',
+  ].filter(Boolean).join(' | ');
+  const terms = resolveInvoiceTerms(config);
   const fontSize = widthMm === 58 ? '10.5px' : '11.5px';
   const itemRows = invoice.items
     .map(
@@ -89,9 +111,10 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
 </head>
 <body>
   <div class="center bold" style="font-size:${widthMm === 58 ? '12px' : '13px'};">${esc(config.name)}</div>
+  ${invoiceHeading ? `<div class="center bold">${esc(invoiceHeading)}</div>` : ''}
   <div class="center small">${esc(config.addr)}</div>
   <div class="center small">Ph: ${esc(config.phone)}</div>
-  <div class="center small">DL: ${esc(config.dl)} | GSTIN: ${esc(config.gst)}</div>
+  ${licenseDetails ? `<div class="center small">${licenseDetails}</div>` : ''}
   <div class="divider"></div>
   <table>
     <tr><td>${isReturn ? 'Return#' : 'Inv#'}</td><td style="text-align:right;">${esc(invoice.invNo)}</td></tr>
@@ -118,8 +141,8 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
       : ''}
   </table>
   <div class="divider"></div>
-  <div class="small">${esc(config.terms || 'Medicines once sold will not be returned without cash memo.')}</div>
-  ${config.waGroup ? `<div class="small center" style="margin-top:2px;">WhatsApp: ${esc(config.waGroup)}</div>` : ''}
+  ${terms ? `<div class="small" style="white-space:pre-line;">${esc(terms)}</div>` : ''}
+  ${waGroupLink ? `<div class="small center" style="margin-top:2px;">WhatsApp: ${esc(waGroupLink)}</div>` : ''}
   <div class="center bold" style="margin-top:6px;">Thank You!</div>
 </body>
 </html>`;
@@ -132,6 +155,13 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
 function buildA4Html(config: InvoiceConfig, invoice: InvoicePrintData): string {
   const currencySymbol = getCurrencySymbol(config.currency);
   const isReturn = Boolean(invoice.returnOfInvoiceNo);
+  const invoiceHeading = resolveInvoiceHeading(config, isReturn);
+  const waGroupLink = resolveWhatsAppGroupLink(config);
+  const licenseDetails = [
+    config.dl.trim() ? `DL No: ${esc(config.dl.trim())}` : '',
+    config.gst.trim() ? `GSTIN: ${esc(config.gst.trim())}` : '',
+  ].filter(Boolean).join(' | ');
+  const terms = resolveInvoiceTerms(config);
   const itemRows = invoice.items
     .map(
       (it, idx) => `
@@ -181,11 +211,11 @@ function buildA4Html(config: InvoiceConfig, invoice: InvoicePrintData): string {
     <div class="header">
       <div>
         <div class="shop-name">${esc(config.name)}</div>
-        <div class="shop-sub">DL No: ${esc(config.dl || 'DL-19A')} | GSTIN: ${esc(config.gst || 'N/A')}</div>
+        ${licenseDetails ? `<div class="shop-sub">${licenseDetails}</div>` : ''}
         <div class="shop-sub">${esc(config.addr)} • ${esc(config.phone)}</div>
       </div>
       <div class="meta">
-        <span class="badge">${isReturn ? 'Return / Exchange Memo' : 'Tax Invoice / Cash Memo'}</span>
+        ${invoiceHeading ? `<span class="badge">${esc(invoiceHeading)}</span>` : ''}
         <div class="inv-no">${esc(invoice.invNo)}</div>
         ${isReturn ? `<div class="shop-sub">Original invoice: ${esc(invoice.returnOfInvoiceNo || '')}</div>` : ''}
         <div class="shop-sub">Date: ${esc(invoice.date)}</div>
@@ -223,9 +253,8 @@ function buildA4Html(config: InvoiceConfig, invoice: InvoicePrintData): string {
 
     <div class="footer">
       <div class="terms">
-        <div class="b">Terms &amp; Conditions:</div>
-        <div>${esc(config.terms || '* Medicines once sold will not be returned without cash memo.')}</div>
-        ${config.waGroup ? `<div class="paid" style="margin-top:4px;">WhatsApp Group: ${esc(config.waGroup)}</div>` : ''}
+        ${terms ? `<div class="b">Terms &amp; Conditions:</div><div style="white-space:pre-line;">${esc(terms)}</div>` : ''}
+        ${waGroupLink ? `<div class="paid" style="margin-top:4px;">WhatsApp Group: ${esc(waGroupLink)}</div>` : ''}
       </div>
       <div class="totals">
         <div class="row"><span>Sub-Total:</span><span>${currencySymbol} ${invoice.subtotal.toFixed(2)}</span></div>

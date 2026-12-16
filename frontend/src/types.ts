@@ -280,8 +280,12 @@ export interface InvoiceConfig {
   gst: string;
   phone: string;
   waGroup: string;
+  showWaGroup?: boolean;
   addr: string;
   terms: string;
+  invoiceTitle?: string;
+  showInvoiceTitle?: boolean;
+  showTerms?: boolean;
   logoUrl?: string;
   retentionMonths?: number;
   retentionPolicyNotice?: string;

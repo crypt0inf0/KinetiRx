@@ -1,7 +1,8 @@
 import { InvoiceConfig, InvoicePrintData, SalesRecord } from '../types';
 import { formatPatientId } from './patientUtils';
 import { getCurrencySymbol } from './currency';
-import { formatInvoiceItemRate } from './receiptPrint';
+import { formatInvoiceItemRate, resolveInvoiceHeading, resolveInvoiceTerms } from './receiptPrint';
+import { escHtml } from './printUtils';
 
 export function exportToCSV(filename: string, headers: string[], rows: (string | number | undefined)[][]) {
   // UTF-8 BOM so Excel automatically recognizes unicode / Indian currency and Bengali characters
@@ -45,6 +46,8 @@ export function exportInvoicesHTML(
   dateRangeLabel: string = 'Archive'
 ) {
   const currencySymbol = getCurrencySymbol(config.currency);
+  const invoiceHeading = resolveInvoiceHeading(config);
+  const terms = resolveInvoiceTerms(config);
   const invoiceBlocks = invoices
     .map((inv, idx) => {
       const invNum = inv.inv || inv.invoiceNo || `INV-${inv.id}`;
@@ -93,7 +96,7 @@ export function exportInvoicesHTML(
             <p style="margin: 2px 0 0 0; font-size: 11px; color: #475569;">Phone: ${config.phone} • ${config.addr}</p>
           </div>
           <div style="text-align: right;">
-            <span style="background: #dcfce7; color: #166534; font-size: 11px; font-weight: bold; padding: 3px 8px; border-radius: 4px; border: 1px solid #86efac;">TAX INVOICE</span>
+            ${invoiceHeading ? `<span style="background: #dcfce7; color: #166534; font-size: 11px; font-weight: bold; padding: 3px 8px; border-radius: 4px; border: 1px solid #86efac;">${escHtml(invoiceHeading)}</span>` : ''}
             <p style="margin: 6px 0 0 0; font-family: monospace; font-weight: bold; font-size: 13px; color: #1e293b;">#${invNum}</p>
             <p style="margin: 2px 0 0 0; font-size: 11px; color: #64748b; font-family: monospace;">Date: ${invDate}</p>
           </div>
@@ -127,8 +130,8 @@ export function exportInvoicesHTML(
         </table>
 
         <div style="display: flex; justify-content: space-between; align-items: flex-end; border-top: 1px solid #e2e8f0; padding-top: 10px; font-size: 11px;">
-          <div style="color: #64748b; font-size: 10px; max-width: 60%;">
-            ${config.terms || 'Goods once sold cannot be returned without original cash memo.'}
+          <div style="color: #64748b; font-size: 10px; max-width: 60%; white-space: pre-line;">
+            ${terms ? escHtml(terms) : ''}
           </div>
           <div style="text-align: right; font-family: monospace;">
             <p style="margin: 2px 0;">Subtotal: ${currencySymbol}${subtotal}</p>
