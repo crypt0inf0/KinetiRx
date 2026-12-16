@@ -15,8 +15,14 @@ import (
 type Config struct {
 	// Port the HTTP server listens on.
 	Port string
+	// Host is the address the HTTP server binds to; empty listens on all interfaces.
+	Host string
 	// DatabaseURL is a Postgres connection string (e.g. postgres://user:pass@host:5432/db?sslmode=disable).
 	DatabaseURL string
+	// WebDir contains the built SPA served by the backend when configured.
+	WebDir string
+	// PostgresBinDir is prepended to PATH for local pg_dump/pg_restore calls.
+	PostgresBinDir string
 	// JWTSecret signs and verifies access tokens. Must be a long random string in production.
 	JWTSecret string
 	// JWTAccessTokenTTL is how long an issued access token remains valid.
@@ -44,7 +50,10 @@ type Config struct {
 func Load() (*Config, error) {
 	cfg := &Config{
 		Port:                   getEnvDefault("PORT", "8080"),
+		Host:                   os.Getenv("HOST"),
 		DatabaseURL:            os.Getenv("DATABASE_URL"),
+		WebDir:                 os.Getenv("WEB_DIR"),
+		PostgresBinDir:         os.Getenv("PG_BIN_DIR"),
 		JWTSecret:              os.Getenv("JWT_SECRET"),
 		GeminiAPIKey:           os.Getenv("GEMINI_API_KEY"),
 		AdminBootstrapPassword: os.Getenv("KINETIRX_ADMIN_PASSWORD"),

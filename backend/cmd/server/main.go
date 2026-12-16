@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -24,13 +25,31 @@ import (
 	"kinetirx/backend/internal/handlers"
 	"kinetirx/backend/internal/middleware"
 	"kinetirx/backend/internal/seed"
+	"kinetirx/backend/internal/web"
 )
 
 func main() {
-	// Load a local .env for convenience in development. In production, real
-	// environment variables (set by the deployment platform / Docker) take
-	// precedence and this is a harmless no-op if no .env file exists.
-	_ = godotenv.Load()
+	closeLog := initPlatformLogging()
+	defer closeLog()
+
+	if isRunningAsWindowsService() {
+		if err := runWindowsService(); err != nil {
+			log.Fatalf("service: %v", err)
+		}
+		return
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	runServer(ctx)
+}
+
+func runServer(ctx context.Context) {
+	// Environment variables set by the deployment platform take precedence.
+	// The installed Windows build loads its private config from ProgramData.
+	if err := loadEnvironment(); err != nil {
+		log.Fatalf("startup: failed to load configuration file: %v", err)
+	}
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -38,9 +57,12 @@ func main() {
 	}
 
 	gin.SetMode(cfg.GinMode)
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	if cfg.PostgresBinDir != "" {
+		path := cfg.PostgresBinDir + string(os.PathListSeparator) + os.Getenv("PATH")
+		if err := os.Setenv("PATH", path); err != nil {
+			log.Fatalf("startup: failed to configure PostgreSQL tools: %v", err)
+		}
+	}
 
 	pool, err := db.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -94,9 +116,12 @@ func main() {
 	router.Use(middleware.CORS(cfg.AllowedOrigins))
 
 	handlers.RegisterRoutes(router, deps)
+	if err := web.Register(router, cfg.WebDir); err != nil {
+		log.Fatalf("startup: failed to configure web app: %v", err)
+	}
 
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
+		Addr:              net.JoinHostPort(cfg.Host, cfg.Port),
 		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -120,6 +145,24 @@ func main() {
 		log.Printf("shutdown: forced to close: %v", err)
 	}
 	log.Println("shutdown: complete")
+}
+
+func loadEnvironment() error {
+	envPath := os.Getenv("KINETIRX_ENV_FILE")
+	if envPath == "" && runtime.GOOS == "windows" {
+		if programData := os.Getenv("ProgramData"); programData != "" {
+			envPath = filepath.Join(programData, "KinetiRx", "backend.env")
+		}
+	}
+
+	if envPath == "" {
+		err := godotenv.Load()
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	return godotenv.Load(envPath)
 }
 
 // locateMigrationsDir resolves the migrations directory relative to this

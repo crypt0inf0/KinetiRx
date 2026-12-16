@@ -55,6 +55,7 @@ KinetiRx handles sensitive patient data and has no scoped API keys, so integrati
 - [Screenshots](#screenshots)
 - [Tech stack](#tech-stack)
 - [Quick start (Docker Compose)](#quick-start-docker-compose)
+- [Standalone Windows installer](#standalone-windows-installer)
 - [Self-hosting on CasaOS / ZimaOS](#self-hosting-on-casaos--zimaos)
 - [Development setup](#development-setup)
 - [Environment variables](#environment-variables)
@@ -142,6 +143,31 @@ The backend API is also published directly on **http://localhost:8080**
 (for curl/health checks/admin scripts); the browser SPA never needs this
 since nginx proxies `/api/*` internally. Postgres itself is not published to
 the host by default.
+
+## Standalone Windows installer
+
+The Windows x64 installer runs the UI, Go backend, and PostgreSQL locally as
+Windows services; it does not require Docker or WSL. The app and database
+listen only on loopback. The installer initializes a local database and
+generates private credentials under `%ProgramData%\KinetiRx`. Uninstalling
+removes the services and application files but preserves that directory,
+including the database and configuration. Back up `%ProgramData%\KinetiRx`
+before removing its data manually.
+
+To build `packaging/windows/dist/KinetiRx-Setup-x64.exe` from Linux, install
+Go 1.26+, Node.js/npm, `curl`, `unzip`, `sha256sum`, and NSIS (`makensis`),
+then run:
+
+```bash
+bash packaging/windows/build.sh
+```
+
+The build downloads the pinned PostgreSQL 16 Windows x64 binaries and verifies
+their SHA-256 checksum, then builds the frontend and Windows backend before
+packaging them with NSIS. Run the resulting installer on 64-bit Windows 10 or
+later as an administrator. Open KinetiRx from the Start Menu; first-time use
+prompts you to create the administrator account. The application is available
+at `http://127.0.0.1:3080` on that computer only.
 
 ## Self-hosting on CasaOS / ZimaOS
 
