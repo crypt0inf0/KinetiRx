@@ -25,6 +25,7 @@ import { AddPatientModal } from '../modals/AddPatientModal';
 import { EditPatientModal } from '../modals/EditPatientModal';
 import { ScanPatientIdModal } from '../modals/ScanPatientIdModal';
 import { formatPatientId, stripPatientIdPrefix } from '../../utils/patientUtils';
+import { SearchClearButton } from '../SearchClearButton';
 
 interface PatientsTabProps {
   invoiceConfig?: InvoiceConfig;
@@ -200,8 +201,9 @@ export const PatientsTab: React.FC<PatientsTabProps> = ({
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search by Patient ID (e.g. P-101 or 101), Name, Mobile Number, Address, Doctor..."
-            className="w-full pl-9 pr-3 py-2 glass-input rounded-xl text-xs"
+            className="w-full pl-9 pr-9 py-2 glass-input rounded-xl text-xs"
           />
+          <SearchClearButton value={search} onClear={() => setSearch('')} />
         </div>
 
         <div className="flex items-center gap-2">

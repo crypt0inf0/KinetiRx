@@ -25,6 +25,7 @@ import {
   shareOrderOnWhatsApp,
 } from '../../utils/poGenerator';
 import { EditNeedMedModal } from '../modals/EditNeedMedModal';
+import { SearchClearButton } from '../SearchClearButton';
 
 interface MedicineOrdersTabProps {
   neededMeds: NeededMedOrder[];
@@ -247,8 +248,9 @@ export const MedicineOrdersTab: React.FC<MedicineOrdersTabProps> = ({
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search by Patient ID (e.g. P-101 or 101), Patient Name, Medicine, Phone, or Distributor..."
-            className="w-full pl-9 pr-3 py-2 bg-bg border border-border rounded-xl text-xs text-text placeholder:text-text-muted outline-none focus:border-primary"
+            className="w-full pl-9 pr-9 py-2 bg-bg border border-border rounded-xl text-xs text-text placeholder:text-text-muted outline-none focus:border-primary"
           />
+          <SearchClearButton value={search} onClear={() => setSearch('')} />
         </div>
 
         <div className="flex items-center gap-2">

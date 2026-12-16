@@ -12,6 +12,7 @@ import {
 import { initialBrandSaltDictionary } from '../../data/initialData';
 import { InvoiceConfig, Medicine } from '../../types';
 import { getCurrencySymbol } from '../../utils/currency';
+import { SearchClearButton } from '../SearchClearButton';
 
 interface AIFinderModalProps {
   isOpen: boolean;
@@ -118,14 +119,17 @@ export const AIFinderModal: React.FC<AIFinderModalProps> = ({
         {/* Search input */}
         <div className="space-y-3 flex-1 overflow-y-auto pr-1">
           <form onSubmit={handleSearch} className="flex gap-2">
-            <input
-              type="text"
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              placeholder="Enter medicine name (e.g. Dolo 650, Ecosprin 75, Pan L, Cyra D...)"
-              className="w-full p-3 bg-surface border border-border rounded-2xl font-medium text-text placeholder:text-text-muted outline-none focus:border-primary focus:bg-bg backdrop-blur-md"
-              autoFocus
-            />
+            <div className="relative flex-1">
+              <input
+                type="text"
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Enter medicine name (e.g. Dolo 650, Ecosprin 75, Pan L, Cyra D...)"
+                className="w-full p-3 pr-10 bg-surface border border-border rounded-2xl font-medium text-text placeholder:text-text-muted outline-none focus:border-primary focus:bg-bg backdrop-blur-md"
+                autoFocus
+              />
+              <SearchClearButton value={query} onClear={() => setQuery('')} />
+            </div>
             <button
               type="submit"
               className="bg-purple-600 hover:bg-purple-500 text-text font-bold px-4 py-3 rounded-2xl text-xs flex items-center gap-1.5 shrink-0 shadow-lg transition cursor-pointer"

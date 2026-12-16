@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ShoppingCart, X } from 'lucide-react';
 import { Distributor, Medicine, NeededMedOrder } from '../../types';
+import { SearchClearButton } from '../SearchClearButton';
 
 interface LowStockReorderModalProps {
   isOpen: boolean;
@@ -117,12 +118,15 @@ export const LowStockReorderModal: React.FC<LowStockReorderModalProps> = ({
               className="w-20 p-2 bg-surface border border-border rounded-xl text-text outline-none focus:border-primary"
             />
           </label>
-          <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="Search medicine…"
-            className="flex-1 min-w-[160px] p-2 bg-surface border border-border rounded-xl text-text placeholder:text-text-muted outline-none focus:border-primary"
-          />
+          <div className="relative flex-1 min-w-[160px]">
+            <input
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Search medicine…"
+              className="w-full p-2 pr-9 bg-surface border border-border rounded-xl text-text placeholder:text-text-muted outline-none focus:border-primary"
+            />
+            <SearchClearButton value={search} onClear={() => setSearch('')} />
+          </div>
         </div>
 
         {lowStock.length === 0 ? (

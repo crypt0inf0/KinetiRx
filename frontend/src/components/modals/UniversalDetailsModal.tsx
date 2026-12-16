@@ -40,6 +40,7 @@ import {
 import { getCurrencySymbol } from '../../utils/currency';
 import { formatPatientId, stripPatientIdPrefix } from '../../utils/patientUtils';
 import { formatExpiryMonthYear } from '../../utils/dateUtils';
+import { SearchClearButton } from '../SearchClearButton';
 
 export type ModalType =
   | 'expiry'
@@ -271,8 +272,9 @@ export const UniversalDetailsModal: React.FC<UniversalDetailsModalProps> = ({
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
               placeholder="Search by name, invoice #, phone, batch, or doctor..."
-              className="w-full pl-10 pr-4 py-2.5 bg-surface border border-border rounded-2xl text-xs text-text outline-none focus:border-primary transition"
+              className="w-full pl-10 pr-10 py-2.5 bg-surface border border-border rounded-2xl text-xs text-text outline-none focus:border-primary transition"
             />
+            <SearchClearButton value={searchTerm} onClear={() => setSearchTerm('')} />
           </div>
         )}
 

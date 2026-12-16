@@ -26,6 +26,7 @@ import { BarcodeModal } from '../modals/BarcodeModal';
 import { ImportStockModal } from '../modals/ImportStockModal';
 import { EditStockModal } from '../modals/EditStockModal';
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
+import { SearchClearButton } from '../SearchClearButton';
 
 interface InventoryTabProps {
   invoiceConfig?: InvoiceConfig;
@@ -390,8 +391,9 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search medicine, lab test, brand, salt, batch..."
-            className="pl-9 pr-3 py-2 bg-surface border border-border rounded-2xl text-xs w-72 text-text placeholder:text-text-muted outline-none focus:border-primary backdrop-blur-md"
+            className="pl-9 pr-9 py-2 bg-surface border border-border rounded-2xl text-xs w-72 text-text placeholder:text-text-muted outline-none focus:border-primary backdrop-blur-md"
           />
+          <SearchClearButton value={search} onClear={() => setSearch('')} />
         </div>
       </div>
 

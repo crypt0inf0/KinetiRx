@@ -13,7 +13,6 @@ import {
   Phone,
   Plus,
   Printer,
-  RotateCcw,
   ScanLine,
   Search,
   Send,
@@ -23,6 +22,7 @@ import {
   Undo2,
   UserCheck,
   Wallet,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -43,6 +43,7 @@ import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { CameraScannerModal } from '../modals/CameraScannerModal';
 import { BarcodeModal } from '../modals/BarcodeModal';
 import { getCurrencySymbol } from '../../utils/currency';
+import { SearchClearButton } from '../SearchClearButton';
 import {
   cleanPhoneNumber,
   formatPatientId,
@@ -50,6 +51,63 @@ import {
   reserveNextPatientId,
   stripPatientIdPrefix,
 } from '../../utils/patientUtils';
+
+interface POSBillDraft {
+  id: number;
+  cart: CartItem[];
+  discountPercent: number;
+  phone: string;
+  patientId: string;
+  autoFilledPatientId: string;
+  patientName: string;
+  age: string;
+  gender: string;
+  address: string;
+  docSelect: string;
+  customDoc: string;
+  billingMode: 'med' | 'lab';
+  searchQuery: string;
+  doctorGroupFilter: string;
+  payMode: string;
+  customPayMode: string;
+  paidAmt: number | '';
+}
+
+const createPOSBillDraft = (id: number, patientId: string): POSBillDraft => ({
+  id,
+  cart: [],
+  discountPercent: 0,
+  phone: '',
+  patientId,
+  autoFilledPatientId: patientId,
+  patientName: '',
+  age: '',
+  gender: 'Male',
+  address: '',
+  docSelect: 'Self Prescribed / OTC',
+  customDoc: '',
+  billingMode: 'med',
+  searchQuery: '',
+  doctorGroupFilter: 'all',
+  payMode: 'Cash',
+  customPayMode: '',
+  paidAmt: '',
+});
+
+const hasBillDraftContent = (draft: POSBillDraft) =>
+  draft.cart.length > 0 ||
+  draft.phone.trim() !== '' ||
+  draft.patientId !== draft.autoFilledPatientId ||
+  draft.patientName.trim() !== '' ||
+  draft.age.trim() !== '' ||
+  draft.gender !== 'Male' ||
+  draft.address.trim() !== '' ||
+  draft.docSelect !== 'Self Prescribed / OTC' ||
+  draft.customDoc.trim() !== '' ||
+  draft.discountPercent !== 0 ||
+  draft.payMode !== 'Cash' ||
+  draft.customPayMode.trim() !== '' ||
+  draft.paidAmt !== '';
 
 export interface POSTabProps {
   medicines: Medicine[];
@@ -149,15 +207,19 @@ export const POSTab: React.FC<POSTabProps> = ({
   // still holds our own guess (vs. one matched from an existing patient, or
   // typed by hand) when a bill is actually finalized.
   const autoFilledPatientIdRef = useRef(patientId);
+  const [billTabs, setBillTabs] = useState<POSBillDraft[]>(() => [
+    createPOSBillDraft(1, patientId),
+  ]);
+  const [activeBillId, setActiveBillId] = useState(1);
+  const nextBillIdRef = useRef(2);
+  const billTabButtonsRef = useRef(new Map<number, HTMLButtonElement>());
+  const isGeneratingBillRef = useRef(false);
+  const [isGeneratingBill, setIsGeneratingBill] = useState(false);
 
   // Refreshes the locally-guessed "next" Patient ID shown before a bill is
   // finalized. Deliberately does NOT touch the server: patient_id_seq only
   // gets consumed once, in reserveConfirmedPatientId below, right before a
-  // genuinely new patient is actually saved. Calling nextval() here instead
-  // (the old behavior) burned a real sequence number on every mount/reload
-  // and every "+ New Bill" click even when no patient was ever created,
-  // which is why the suggested ID kept jumping around and never matched a
-  // real saved patient.
+  // genuinely new patient is actually saved.
   const refreshLocalPatientIdGuess = () => {
     const guess = getNextSequentialPatientId(allKnownPatients);
     setPatientId(guess);
@@ -210,10 +272,8 @@ export const POSTab: React.FC<POSTabProps> = ({
     }
   };
 
-  // Shared by the manual "+ New Bill" button and by handleGenerateBill once
-  // a bill has actually been finalized — clears the cart and patient form
-  // and puts a fresh local ID guess in place, without touching whatever
-  // invoice/success-message state the caller wants to keep around.
+  // Clears the active draft after checkout and prepares it for the next
+  // customer without changing the other open bill drafts.
   const resetBillingFields = () => {
     setCart([]);
     setPhone('');
@@ -229,10 +289,130 @@ export const POSTab: React.FC<POSTabProps> = ({
     refreshLocalPatientIdGuess();
   };
 
-  const handleStartNewBill = () => {
-    resetBillingFields();
+  const captureActiveBill = (): POSBillDraft => ({
+    id: activeBillId,
+    cart,
+    discountPercent,
+    phone,
+    patientId,
+    autoFilledPatientId: autoFilledPatientIdRef.current,
+    patientName,
+    age,
+    gender,
+    address,
+    docSelect,
+    customDoc,
+    billingMode,
+    searchQuery,
+    doctorGroupFilter,
+    payMode,
+    customPayMode,
+    paidAmt,
+  });
+
+  const applyBillDraft = (draft: POSBillDraft) => {
+    setCart(draft.cart);
+    setDiscountPercent(draft.discountPercent);
+    setPhone(draft.phone);
+    setPatientId(draft.patientId);
+    autoFilledPatientIdRef.current = draft.autoFilledPatientId;
+    setPatientName(draft.patientName);
+    setAge(draft.age);
+    setGender(draft.gender);
+    setAddress(draft.address);
+    setDocSelect(draft.docSelect);
+    setCustomDoc(draft.customDoc);
+    setBillingMode(draft.billingMode);
+    setSearchQuery(draft.searchQuery);
+    setDoctorGroupFilter(draft.doctorGroupFilter);
+    setPayMode(draft.payMode);
+    setCustomPayMode(draft.customPayMode);
+    setPaidAmt(draft.paidAmt);
+    setIsPhoneDropdownOpen(false);
+    setIsPatientIdDropdownOpen(false);
+  };
+
+  const handleSwitchBill = (id: number) => {
+    if (isGeneratingBillRef.current || id === activeBillId) return;
+    const nextDraft = billTabs.find(tab => tab.id === id);
+    if (!nextDraft) return;
+
+    const currentDraft = captureActiveBill();
+    setBillTabs(prev => prev.map(tab => (tab.id === activeBillId ? currentDraft : tab)));
+    applyBillDraft(nextDraft);
+    setActiveBillId(id);
     setLastGeneratedInvoice(null);
     setCheckoutSuccessMsg(null);
+  };
+
+  const handleCloseBill = (id: number) => {
+    if (isGeneratingBillRef.current) return;
+    const tabToClose = billTabs.find(tab => tab.id === id);
+    if (!tabToClose) return;
+
+    const draftToClose = id === activeBillId ? captureActiveBill() : tabToClose;
+    if (
+      hasBillDraftContent(draftToClose) &&
+      !window.confirm(`Close Bill ${id} and discard its items and entered bill details?`)
+    ) {
+      return;
+    }
+
+    const closedIndex = billTabs.findIndex(tab => tab.id === id);
+    const remainingTabs = billTabs.filter(tab => tab.id !== id);
+    if (remainingTabs.length === 0) {
+      const newDraft = createPOSBillDraft(
+        nextBillIdRef.current++,
+        getNextSequentialPatientId(allKnownPatients)
+      );
+      setBillTabs([newDraft]);
+      applyBillDraft(newDraft);
+      setActiveBillId(newDraft.id);
+      setLastGeneratedInvoice(null);
+      setCheckoutSuccessMsg(null);
+      window.requestAnimationFrame(() => billTabButtonsRef.current.get(newDraft.id)?.focus());
+      return;
+    }
+
+    setBillTabs(remainingTabs);
+    if (id === activeBillId) {
+      const nextActiveTab = remainingTabs[Math.max(0, closedIndex - 1)];
+      applyBillDraft(nextActiveTab);
+      setActiveBillId(nextActiveTab.id);
+      setLastGeneratedInvoice(null);
+      setCheckoutSuccessMsg(null);
+      window.requestAnimationFrame(() => billTabButtonsRef.current.get(nextActiveTab.id)?.focus());
+      return;
+    }
+
+    window.requestAnimationFrame(() => billTabButtonsRef.current.get(activeBillId)?.focus());
+  };
+
+  const handleAddBillTab = () => {
+    if (isGeneratingBillRef.current) return;
+    const id = nextBillIdRef.current++;
+    const nextDraft = createPOSBillDraft(id, getNextSequentialPatientId(allKnownPatients));
+    const currentDraft = captureActiveBill();
+    setBillTabs(prev => [...prev.map(tab => (tab.id === activeBillId ? currentDraft : tab)), nextDraft]);
+    applyBillDraft(nextDraft);
+    setActiveBillId(id);
+    setLastGeneratedInvoice(null);
+    setCheckoutSuccessMsg(null);
+  };
+
+  const handleBillTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (isGeneratingBillRef.current) return;
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % billTabs.length;
+    if (event.key === 'ArrowLeft') nextIndex = (index - 1 + billTabs.length) % billTabs.length;
+    if (event.key === 'Home') nextIndex = 0;
+    if (event.key === 'End') nextIndex = billTabs.length - 1;
+    if (nextIndex === null) return;
+
+    event.preventDefault();
+    const nextTab = billTabs[nextIndex];
+    handleSwitchBill(nextTab.id);
+    billTabButtonsRef.current.get(nextTab.id)?.focus();
   };
 
   // Robust Add Item to cart
@@ -425,7 +605,14 @@ export const POSTab: React.FC<POSTabProps> = ({
       patients.some(p => stripPatientIdPrefix(p.id).toLowerCase() === target) ||
       patientsDue.some(p => stripPatientIdPrefix(p.id).toLowerCase() === target);
     if (isUnconfirmedGuess && !alreadyKnownPatient) {
-      confirmedPatientId = await reserveConfirmedPatientId();
+      isGeneratingBillRef.current = true;
+      setIsGeneratingBill(true);
+      try {
+        confirmedPatientId = await reserveConfirmedPatientId();
+      } finally {
+        isGeneratingBillRef.current = false;
+        setIsGeneratingBill(false);
+      }
       setPatientId(confirmedPatientId);
       autoFilledPatientIdRef.current = confirmedPatientId;
     }
@@ -674,9 +861,8 @@ export const POSTab: React.FC<POSTabProps> = ({
     // Launch PDF Print Modal
     onPrintInvoice(invoiceData);
 
-    // Bill is fully captured in invoiceData/sales history above, so the
-    // counter is free to reset immediately for the next customer instead of
-    // requiring a manual "+ New Bill" click.
+    // The completed bill is captured above, so this draft can reset for the
+    // next customer without affecting the other open bills.
     resetBillingFields();
   };
 
@@ -743,8 +929,78 @@ export const POSTab: React.FC<POSTabProps> = ({
     return matchQuery && matchDoctorGroup;
   });
 
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+  return <>
+    <div className="flex items-center gap-2 min-w-0 p-1.5 rounded-2xl bg-surface border border-border mb-3">
+      <div
+        role="tablist"
+        aria-label="Open POS bills"
+        className="flex flex-1 items-center gap-1 min-w-0 overflow-x-auto"
+      >
+        {billTabs.map((tab, index) => {
+          const isActive = tab.id === activeBillId;
+          const itemCount = isActive ? cart.length : tab.cart.length;
+
+          return (
+            <div key={tab.id} role="presentation" className="flex shrink-0 items-center gap-0.5">
+              <button
+                ref={element => {
+                  if (element) billTabButtonsRef.current.set(tab.id, element);
+                  else billTabButtonsRef.current.delete(tab.id);
+                }}
+                type="button"
+                role="tab"
+                id={`pos-bill-tab-${tab.id}`}
+                aria-controls={`pos-bill-panel-${tab.id}`}
+                aria-selected={isActive}
+                aria-label={`Bill ${tab.id}, ${itemCount} ${itemCount === 1 ? 'item' : 'items'}`}
+                tabIndex={isActive ? 0 : -1}
+                onClick={() => handleSwitchBill(tab.id)}
+                onKeyDown={event => handleBillTabKeyDown(event, index)}
+                disabled={isGeneratingBill}
+                className={`flex shrink-0 items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                  isActive
+                    ? 'bg-primary/15 text-primary border border-primary/30'
+                    : 'text-text-muted hover:text-text hover:bg-surface-elevated border border-transparent'
+                }`}
+              >
+                <span>Bill {tab.id}</span>
+                <span className="rounded-full bg-bg/70 px-1.5 py-0.5 font-mono text-[10px]">
+                  {itemCount}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCloseBill(tab.id)}
+                disabled={isGeneratingBill}
+                aria-label={`Close Bill ${tab.id}`}
+                title={`Close Bill ${tab.id}`}
+                className="w-6 h-6 flex shrink-0 items-center justify-center rounded-lg text-text-muted hover:text-rose-600 hover:bg-rose-500/15 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <button
+        type="button"
+        onClick={handleAddBillTab}
+        disabled={isGeneratingBill}
+        aria-label="Add new bill"
+        title="Add new bill"
+        className="flex shrink-0 items-center gap-1.5 px-3 py-2 rounded-xl bg-primary/20 hover:bg-primary/30 border border-primary/30 text-primary text-xs font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        <Plus className="w-4 h-4" />
+        <span className="hidden sm:inline">New bill</span>
+      </button>
+    </div>
+    <div
+      id={`pos-bill-panel-${activeBillId}`}
+      role="tabpanel"
+      aria-labelledby={`pos-bill-tab-${activeBillId}`}
+      tabIndex={0}
+      className="grid grid-cols-1 lg:grid-cols-3 gap-5"
+    >
       {/* LEFT 2 COLS: PATIENT INFO & PRODUCT SELECTOR */}
       <div className="lg:col-span-2 space-y-5">
         {/* PATIENT & DOCTOR INFO CARD */}
@@ -757,14 +1013,6 @@ export const POSTab: React.FC<POSTabProps> = ({
               <span>Patient & Doctor Information</span>
             </h4>
             <div className="flex items-center gap-2">
-              <button
-                id="btn-new-bill-reset"
-                type="button"
-                onClick={handleStartNewBill}
-                className="text-primary bg-primary/20 border border-primary/30 px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-primary/30 flex items-center gap-1.5 transition backdrop-blur-md cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-primary" /> + New Bill
-              </button>
               <button
                 id="btn-pos-wa-invite"
                 type="button"
@@ -1030,8 +1278,9 @@ export const POSTab: React.FC<POSTabProps> = ({
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
                   placeholder="Search brand, salt..."
-                  className="pl-9 pr-3 py-2 bg-surface border border-border rounded-xl text-xs w-48 sm:w-56 text-text placeholder:text-text-muted focus:bg-bg focus:border-primary focus:outline-hidden backdrop-blur-md"
+                  className="pl-9 pr-9 py-2 bg-surface border border-border rounded-xl text-xs w-48 sm:w-56 text-text placeholder:text-text-muted focus:bg-bg focus:border-primary focus:outline-hidden backdrop-blur-md"
                 />
+                <SearchClearButton value={searchQuery} onClear={() => setSearchQuery('')} />
               </div>
 
               <button
@@ -1494,5 +1743,16 @@ export const POSTab: React.FC<POSTabProps> = ({
         </div>
       </div>
     </div>
-  );
+    {billTabs
+      .filter(tab => tab.id !== activeBillId)
+      .map(tab => (
+        <div
+          key={tab.id}
+          id={`pos-bill-panel-${tab.id}`}
+          role="tabpanel"
+          aria-labelledby={`pos-bill-tab-${tab.id}`}
+          hidden
+        />
+      ))}
+  </>;
 };

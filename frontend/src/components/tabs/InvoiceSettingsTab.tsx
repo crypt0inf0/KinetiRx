@@ -38,6 +38,7 @@ import { PrinterFormat, resolvePrinterFormat } from '../../utils/receiptPrint';
 import { CURRENCY_OPTIONS, getCurrencySymbol } from '../../utils/currency';
 import { isPuterOcrEnabled, setPuterOcrEnabled } from '../../utils/puterOcr';
 import { AIProviderPanel } from '../AIProviderPanel';
+import { SearchClearButton } from '../SearchClearButton';
 
 const PRINTER_FORMAT_OPTIONS: { value: PrinterFormat; label: string; hint: string }[] = [
   { value: 'thermal_80mm', label: '80mm Thermal Receipt', hint: 'Standard-width till roll — most common counter printers' },
@@ -567,14 +568,17 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
               <Search className="w-3.5 h-3.5 text-text-muted" />
               <span>Search Invoices</span>
             </label>
-            <input
-              type="text"
-              id="invoice-filter-search"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Invoice #, Patient, Phone..."
-              className="w-full p-2.5 bg-surface border border-border rounded-xl text-text placeholder:text-text-muted outline-none focus:border-primary"
-            />
+            <div className="relative">
+              <input
+                type="text"
+                id="invoice-filter-search"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="Invoice #, Patient, Phone..."
+                className="w-full p-2.5 pr-10 bg-surface border border-border rounded-xl text-text placeholder:text-text-muted outline-none focus:border-primary"
+              />
+              <SearchClearButton value={searchQuery} onClear={() => setSearchQuery('')} />
+            </div>
           </div>
 
           <div>

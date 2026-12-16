@@ -60,6 +60,7 @@ import { ocrApi } from '../../lib/api';
 import { getCurrencySymbol } from '../../utils/currency';
 import { recognizeIdText } from '../../utils/patientIdOcr';
 import { isPuterOcrEnabled, recognizeWithPuter, setPuterOcrEnabled } from '../../utils/puterOcr';
+import { SearchClearButton } from '../SearchClearButton';
 
 // Copy/paste prompt for the "Paste Text" input method: the user pastes this
 // into any free AI chat (ChatGPT, Gemini, Claude, Copilot, Meta AI, etc. —
@@ -1704,8 +1705,9 @@ INV NO: A002223, Date: 2026-08-19
                 placeholder="Search scanned medicines, salts, or batches..."
                 value={searchFilter}
                 onChange={e => setSearchFilter(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 bg-surface border border-border rounded-xl text-xs text-text placeholder:text-text-muted outline-none focus:border-primary"
+                className="w-full pl-9 pr-9 py-2 bg-surface border border-border rounded-xl text-xs text-text placeholder:text-text-muted outline-none focus:border-primary"
               />
+              <SearchClearButton value={searchFilter} onClear={() => setSearchFilter('')} />
             </div>
 
             <div className="flex items-center gap-1.5 bg-surface p-1 rounded-xl border border-border text-xs">

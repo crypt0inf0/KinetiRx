@@ -19,6 +19,7 @@ import { Distributor, InvoiceConfig, Medicine, NeededMedItem, NeededMedOrder, Pa
 import { getTodayISODate } from '../../utils/dateUtils';
 import { formatPatientId, reserveNextPatientId, stripPatientIdPrefix } from '../../utils/patientUtils';
 import { getCurrencySymbol } from '../../utils/currency';
+import { SearchClearButton } from '../SearchClearButton';
 
 interface AddNeedMedModalProps {
   isOpen: boolean;
@@ -493,7 +494,12 @@ export const AddNeedMedModal: React.FC<AddNeedMedModalProps> = ({
                 onChange={e => handlePatientInputChange(e.target.value)}
                 onFocus={() => setIsPatientDropdownOpen(true)}
                 placeholder="Type Patient ID (e.g. 101) or Patient Name / Phone..."
-                className="w-full pl-9 pr-3 py-2 bg-[var(--color-overlay)] border border-border rounded-xl font-bold text-text placeholder:text-text-muted outline-none focus:border-primary"
+                className="w-full pl-9 pr-9 py-2 bg-[var(--color-overlay)] border border-border rounded-xl font-bold text-text placeholder:text-text-muted outline-none focus:border-primary"
+              />
+              <SearchClearButton
+                value={patientSearchInput}
+                onClear={() => handlePatientInputChange('')}
+                ariaLabel="Clear patient search"
               />
 
               {/* Autocomplete Dropdown */}
@@ -656,8 +662,13 @@ export const AddNeedMedModal: React.FC<AddNeedMedModalProps> = ({
                           setIsMedDropdownOpen(true);
                         }}
                         placeholder="Type medicine name or search stock..."
-                        className="w-full px-3 py-2 bg-surface border border-border rounded-xl font-bold text-text placeholder:text-text-muted outline-none focus:border-primary text-xs"
+                        className="w-full px-3 pr-9 py-2 bg-surface border border-border rounded-xl font-bold text-text placeholder:text-text-muted outline-none focus:border-primary text-xs"
                         required
+                      />
+                      <SearchClearButton
+                        value={item.med}
+                        onClear={() => handleUpdateItemMed(idx, '')}
+                        ariaLabel="Clear medicine name"
                       />
                     </div>
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { MapPin, Pencil, Phone, Plus, Search, Stethoscope, Trash2, UserRound, X } from 'lucide-react';
 import { DoctorProfile } from '../../types';
+import { SearchClearButton } from '../SearchClearButton';
 
 interface DoctorsTabProps {
   doctors: DoctorProfile[];
@@ -170,7 +171,8 @@ export const DoctorsTab: React.FC<DoctorsTabProps> = ({ doctors, setDoctors, can
 
       <div className="relative">
         <Search className="w-4 h-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
-        <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search doctors by name, specialty, clinic, or phone..." className={`${textInputClass} pl-10`} />
+        <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search doctors by name, specialty, clinic, or phone..." className={`${textInputClass} pl-10 pr-9`} />
+        <SearchClearButton value={search} onClear={() => setSearch('')} />
       </div>
 
       {filtered.length === 0 ? (

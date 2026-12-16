@@ -29,6 +29,7 @@ import { exportToCSV } from '../../utils/exportCsv';
 import { getTodayISODate } from '../../utils/dateUtils';
 import { recognizeIdText } from '../../utils/patientIdOcr';
 import { extractDistributorFields } from '../../utils/distributorOcr';
+import { SearchClearButton } from '../SearchClearButton';
 
 interface DistributorModalProps {
   isOpen: boolean;
@@ -599,8 +600,9 @@ export const DistributorModal: React.FC<DistributorModalProps> = ({
               placeholder="Search by distributor name, phone, GSTIN, address, or DL No..."
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 bg-surface border border-border rounded-xl text-xs text-text placeholder:text-text-muted outline-none focus:border-primary"
+              className="w-full pl-9 pr-9 py-2 bg-surface border border-border rounded-xl text-xs text-text placeholder:text-text-muted outline-none focus:border-primary"
             />
+            <SearchClearButton value={searchTerm} onClear={() => setSearchTerm('')} />
           </div>
 
           <div className="flex items-center gap-1.5 bg-surface p-1 rounded-xl border border-border text-xs shrink-0">

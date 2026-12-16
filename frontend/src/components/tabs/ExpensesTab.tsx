@@ -14,6 +14,7 @@ import { ExpenseRecord, InvoiceConfig } from '../../types';
 import { exportToCSV } from '../../utils/exportCsv';
 import { getTodayISODate } from '../../utils/dateUtils';
 import { getCurrencySymbol } from '../../utils/currency';
+import { SearchClearButton } from '../SearchClearButton';
 
 interface ExpensesTabProps {
   invoiceConfig?: InvoiceConfig;
@@ -155,8 +156,9 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search description, category..."
-            className="pl-9 pr-3 py-2 glass-input rounded-2xl text-xs w-64"
+            className="pl-9 pr-9 py-2 glass-input rounded-2xl text-xs w-64"
           />
+          <SearchClearButton value={search} onClear={() => setSearch('')} />
         </div>
       </div>
 
