@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, Search, Undo2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Search, Undo2, X } from 'lucide-react';
 import { CartItem, Medicine, SalesRecord } from '../../types';
 import { formatPatientId } from '../../utils/patientUtils';
 import { getCurrencySymbol } from '../../utils/currency';
@@ -46,6 +46,16 @@ export const POSReturnsPanel: React.FC<POSReturnsPanelProps> = ({
   const [query, setQuery] = useState('');
   const [selectedBill, setSelectedBill] = useState<SalesRecord | null>(null);
   const [lineSelections, setLineSelections] = useState<Record<string, ReturnLineSelection>>({});
+
+  useEffect(() => {
+    if (!selectedBill) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedBill(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedBill]);
+
   const medicinesById = useMemo(() => new Map(medicines.map(item => [item.id, item])), [medicines]);
   const returnableInventory = useMemo(
     () => medicines.filter(item => !item.isLabTest && item.itemType !== 'lab_test'),
@@ -285,30 +295,42 @@ export const POSReturnsPanel: React.FC<POSReturnsPanelProps> = ({
       </div>
 
       {selectedBill && (
-        <div className="space-y-3 rounded-xl border border-border bg-bg/50 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="font-bold">Select items from {invoiceNumber(selectedBill)}</h3>
-              <p className="text-[11px] text-text-muted">
-                Matching medicine and batch details are selected automatically. Review quantities, then load the return into POS.
-              </p>
-            </div>
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--color-overlay)] backdrop-blur-sm p-3 sm:p-5">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pos-return-review-title"
+            tabIndex={-1}
+            className="flex w-full max-w-7xl max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-2xl border border-border bg-surface text-text shadow-2xl"
+          >
+            <header className="flex items-start justify-between gap-4 border-b border-border px-4 py-3 sm:px-6">
+              <div>
+                <h2 id="pos-return-review-title" className="text-base font-bold sm:text-lg">
+                  Review items from {invoiceNumber(selectedBill)}
+                </h2>
+                <p className="mt-1 text-xs text-text-muted">
+                  Matching medicine and batch details are selected automatically. Review quantities, then load the return into POS.
+                </p>
+              </div>
             <button
               type="button"
               onClick={() => setSelectedBill(null)}
-              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-text-muted hover:bg-surface-elevated hover:text-text"
+                aria-label="Close return item review"
+                title="Close return item review"
+                className="rounded-lg p-1.5 text-text-muted transition hover:bg-surface-elevated hover:text-text"
             >
-              <ArrowLeft className="h-3.5 w-3.5" /> Back to invoices
+                <X className="h-5 w-5" />
             </button>
-          </div>
+            </header>
 
-          {details.length === 0 ? (
-            <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
-              This older invoice has no itemized lines, so its quantities cannot be verified for a return.
-            </p>
-          ) : (
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full min-w-[900px] border-collapse text-left text-xs">
+            <div className="min-h-0 flex-1 space-y-3 overflow-auto p-4 sm:p-6">
+              {details.length === 0 ? (
+                <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
+                  This older invoice has no itemized lines, so its quantities cannot be verified for a return.
+                </p>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-border">
+                  <table className="w-full min-w-[900px] border-collapse text-left text-xs">
                 <thead className="bg-surface text-[10px] uppercase text-text-muted">
                   <tr>
                     <th className="p-2.5">Return</th>
@@ -403,25 +425,27 @@ export const POSReturnsPanel: React.FC<POSReturnsPanelProps> = ({
                     );
                   })}
                 </tbody>
-              </table>
+                  </table>
+                </div>
+              )}
             </div>
-          )}
 
-          {details.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-text-muted">
-                {selectedLineCount} item line{selectedLineCount === 1 ? '' : 's'} selected. You can add replacement medicines after loading.
-              </p>
-              <button
-                type="button"
-                onClick={beginReturn}
-                disabled={selectedLineCount === 0}
-                className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Undo2 className="h-4 w-4" /> Return matched items to POS
-              </button>
-            </div>
-          )}
+            {details.length > 0 && (
+              <footer className="flex flex-col-reverse gap-2 border-t border-border bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                <p className="text-xs text-text-muted">
+                  {selectedLineCount} item line{selectedLineCount === 1 ? '' : 's'} selected. You can add replacement medicines after loading.
+                </p>
+                <button
+                  type="button"
+                  onClick={beginReturn}
+                  disabled={selectedLineCount === 0}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Undo2 className="h-4 w-4" /> Return matched items to POS
+                </button>
+              </footer>
+            )}
+          </section>
         </div>
       )}
     </section>
