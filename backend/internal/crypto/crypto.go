@@ -9,7 +9,9 @@ package crypto
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -18,6 +20,16 @@ import (
 
 // KeySize is the required length, in bytes, of the encryption key.
 const KeySize = 32 // AES-256
+
+// DeriveKey creates a purpose-separated AES-256 key from an existing server
+// secret. The purpose string prevents the derived key from being reused for
+// another feature.
+func DeriveKey(masterSecret []byte, purpose string) []byte {
+	mac := hmac.New(sha256.New, masterSecret)
+	_, _ = mac.Write([]byte("KinetiRx key derivation v1:"))
+	_, _ = mac.Write([]byte(purpose))
+	return mac.Sum(nil)
+}
 
 // ParseKeyHex decodes a hex-encoded 32-byte key (e.g. from `openssl rand -hex 32`).
 func ParseKeyHex(hexKey string) ([]byte, error) {

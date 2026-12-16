@@ -41,7 +41,9 @@ FROM alpine:3.20 AS runtime
 # pg_dump's custom format is not guaranteed compatible across major versions.
 RUN apk add --no-cache ca-certificates tzdata postgresql16-client \
     && addgroup -S kinetirx \
-    && adduser -S -G kinetirx kinetirx
+    && adduser -S -G kinetirx kinetirx \
+    && mkdir -p /var/lib/kinetirx/backups \
+    && chown -R kinetirx:kinetirx /var/lib/kinetirx
 
 WORKDIR /app
 

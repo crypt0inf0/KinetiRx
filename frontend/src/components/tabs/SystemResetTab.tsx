@@ -3,19 +3,14 @@ import {
   AlertOctagon,
   AlertTriangle,
   ArrowRight,
-  Check,
   CheckCircle2,
-  Clock,
   CloudUpload,
   Database,
-  Download,
   Eye,
   EyeOff,
-  FileCheck2,
   History,
   KeyRound,
   Lock,
-  Plus,
   RefreshCw,
   RotateCcw,
   Save,
@@ -23,9 +18,7 @@ import {
   ShieldCheck,
   Sparkles,
   Store,
-  Trash2,
   Unlock,
-  Upload,
   UserCheck,
 } from 'lucide-react';
 import {
@@ -42,11 +35,11 @@ import {
   OrganizationOnboardingData,
   PatientRecord,
   SalesRecord,
-  SystemBackupSnapshot,
   WorksheetTask,
 } from '../../types';
 import { ApiError, authApi, securityApi } from '../../lib/api';
 import { S3BackupPanel } from '../S3BackupPanel';
+import { EncryptedBackupPanel } from '../EncryptedBackupPanel';
 
 interface SystemResetTabProps {
   currentUser?: CurrentUser;
@@ -67,15 +60,10 @@ interface SystemResetTabProps {
   worksheetTasks: WorksheetTask[];
   employees: Employee[];
   distributors: Distributor[];
-  backupSnapshots: SystemBackupSnapshot[];
   onExecuteFactoryReset: (
     onboardingData: OrganizationOnboardingData,
     newAdminPass: string
-  ) => void;
-  onRestoreSnapshot: (snapshot: SystemBackupSnapshot) => void;
-  onCreateManualSnapshot: (label?: string) => void;
-  onDeleteSnapshot: (snapshotId: string) => void;
-  onRestoreFromFile: (fileContent: string) => boolean;
+  ) => Promise<void>;
   onNavigateToSettings?: () => void;
 }
 
@@ -94,12 +82,7 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
   worksheetTasks,
   employees,
   distributors,
-  backupSnapshots,
   onExecuteFactoryReset,
-  onRestoreSnapshot,
-  onCreateManualSnapshot,
-  onDeleteSnapshot,
-  onRestoreFromFile,
   onNavigateToSettings,
 }) => {
   // Password Verification State
@@ -181,8 +164,7 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
     }
   };
 
-  // Active Tab View: 'reset_wizard' | 'backups' | 'file_transfer'
-  const [activeSubTab, setActiveSubTab] = useState<'reset_wizard' | 'backups' | 'file_transfer' | 's3_backup'>('reset_wizard');
+  const [activeSubTab, setActiveSubTab] = useState<'reset_wizard' | 'encrypted_backups' | 's3_backup'>('reset_wizard');
 
   // New Organization Onboarding Form State
   const [onboardingForm, setOnboardingForm] = useState<OrganizationOnboardingData>({
@@ -202,12 +184,6 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
 
   const [confirmResetText, setConfirmResetText] = useState('');
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [snapshotToRestore, setSnapshotToRestore] = useState<SystemBackupSnapshot | null>(null);
-  const [restorePass, setRestorePass] = useState('');
-  const [restoreError, setRestoreError] = useState<string | null>(null);
-  const [newSnapshotLabel, setNewSnapshotLabel] = useState('');
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
-
   const [verifyingPass, setVerifyingPass] = useState(false);
 
   // Check admin authorization by actually re-authenticating against the
@@ -238,24 +214,8 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
     }
   };
 
-  // Helper to calculate time remaining until 5-day expiration
-  const getRemainingTimeText = (expiresAtIso: string) => {
-    const diffMs = new Date(expiresAtIso).getTime() - new Date().getTime();
-    if (diffMs <= 0) {
-      return { expired: true, text: 'Expired (> 5 Days)' };
-    }
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-    const diffHours = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-    const diffMins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-
-    if (diffDays > 0) {
-      return { expired: false, text: `${diffDays}d ${diffHours}h remaining` };
-    }
-    return { expired: false, text: `${diffHours}h ${diffMins}m remaining` };
-  };
-
   // Handle Reset Execution
-  const handleExecuteReset = (e: React.FormEvent) => {
+  const handleExecuteReset = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!isUnlocked) {
@@ -285,123 +245,20 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
     }
 
     const finalNewAdminPass = onboardingForm.adminPassword?.trim() || adminPass;
-    onExecuteFactoryReset(onboardingForm, finalNewAdminPass);
-    setConfirmResetText('');
-    setStatusMessage({
-      type: 'success',
-      text: 'System successfully reset! 5-Day backup saved. Fresh organization initialized.',
-    });
-  };
-
-  // Handle Snapshot Restore Confirmation
-  const handleConfirmRestore = async () => {
-    if (!snapshotToRestore) return;
-    if (!currentUser) {
-      setRestoreError('No signed-in user context available.');
-      return;
-    }
+    setStatusMessage(null);
     try {
-      await authApi.login(currentUser.id, restorePass);
+      await onExecuteFactoryReset(onboardingForm, finalNewAdminPass);
+      setConfirmResetText('');
+      setStatusMessage({
+        type: 'success',
+        text: 'Factory reset complete. The encrypted full-database backup was saved first.',
+      });
     } catch (err) {
-      setRestoreError(
-        err instanceof ApiError && err.status === 401
-          ? 'Incorrect password. Authorization required to restore backup.'
-          : 'Could not verify password with the server. Check your connection and try again.'
-      );
-      return;
-    }
-
-    const remaining = getRemainingTimeText(snapshotToRestore.expiresAt);
-    if (remaining.expired) {
-      const proceed = confirm(
-        'Warning: This backup was taken more than 5 days ago. Do you still want to restore this older backup snapshot?'
-      );
-      if (!proceed) return;
-    }
-
-    onRestoreSnapshot(snapshotToRestore);
-    setSnapshotToRestore(null);
-    setRestorePass('');
-    setRestoreError(null);
-    setStatusMessage({
-      type: 'success',
-      text: `Backup "${snapshotToRestore.label}" successfully restored!`,
-    });
-  };
-
-  // Download Offline Backup JSON
-  const handleDownloadJSON = (snapshot?: SystemBackupSnapshot) => {
-    const dataToExport = snapshot
-      ? snapshot.payload
-      : {
-          exportDate: new Date().toISOString(),
-          medicines,
-          salesHistory,
-          dailyRegister,
-          expenses,
-          patients,
-          neededMeds,
-          opdVisits,
-          marketingCampaigns,
-          worksheetTasks,
-          employees,
-          invoiceConfig,
-          distributors,
-        };
-
-    const fileName = `pharma_care_backup_${new Date().toISOString().slice(0, 10)}.json`;
-    const jsonStr = JSON.stringify(dataToExport, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-
-    setStatusMessage({ type: 'success', text: `Downloaded backup file: ${fileName}` });
-  };
-
-  // Upload Offline Backup JSON
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!isUnlocked) {
       setStatusMessage({
         type: 'error',
-        text: 'Please unlock with Admin Password before restoring from a file.',
+        text: err instanceof ApiError ? err.describe() : 'Factory reset failed. The encrypted pre-reset backup may not have completed.',
       });
-      return;
     }
-
-    const reader = new FileReader();
-    reader.onload = event => {
-      try {
-        const content = event.target?.result as string;
-        const success = onRestoreFromFile(content);
-        if (success) {
-          setStatusMessage({
-            type: 'success',
-            text: `File "${file.name}" restored successfully!`,
-          });
-        } else {
-          setStatusMessage({
-            type: 'error',
-            text: 'Failed to restore: Invalid backup file format.',
-          });
-        }
-      } catch (err) {
-        setStatusMessage({
-          type: 'error',
-          text: 'Error parsing JSON file. Please ensure it is a valid backup.',
-        });
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
   };
 
   return (
@@ -423,14 +280,14 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
               <RotateCcw className="w-4 h-4" />
             </div>
             <h3 className="text-xl font-bold text-text tracking-tight">
-              System Factory Reset & 5-Day Backup Hub
+              System Factory Reset & Encrypted Backup Hub
             </h3>
             <span className="bg-rose-500/20 text-rose-700 dark:text-rose-300 text-xs px-2.5 py-0.5 rounded-full font-bold border border-rose-500/30">
               Admin Only
             </span>
           </div>
           <p className="text-xs text-text-muted max-w-2xl leading-relaxed">
-            Reset the software for new organization handover, clear demo records, configure initial store parameters, and manage 5-day rolling safety backups with one-click restore.
+            Reset the software for new organization handover, clear demo records, configure initial store parameters, and manage encrypted full-database backups.
           </p>
         </div>
 
@@ -646,32 +503,16 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
         </button>
 
         <button
-          id="subtab-backups"
-          onClick={() => setActiveSubTab('backups')}
+          id="subtab-encrypted-backups"
+          onClick={() => setActiveSubTab('encrypted_backups')}
           className={`px-4 py-2 rounded-2xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
-            activeSubTab === 'backups'
+            activeSubTab === 'encrypted_backups'
               ? 'bg-primary text-primary-foreground shadow-lg shadow-primary/30 border border-primary/40'
               : 'bg-surface/5 text-text-muted hover:text-text hover:bg-surface/10 border border-border'
           }`}
         >
           <History className="w-3.5 h-3.5" />
-          <span>5-Day Rolling Backups & Restore</span>
-          <span className="bg-surface/20 text-text text-[10px] px-1.5 py-0.2 rounded-full font-mono">
-            {backupSnapshots.length}
-          </span>
-        </button>
-
-        <button
-          id="subtab-file-transfer"
-          onClick={() => setActiveSubTab('file_transfer')}
-          className={`px-4 py-2 rounded-2xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
-            activeSubTab === 'file_transfer'
-              ? 'bg-purple-600 text-text shadow-lg border border-purple-400/30'
-              : 'bg-surface/5 text-text-muted hover:text-text hover:bg-surface/10 border border-border'
-          }`}
-        >
-          <Database className="w-3.5 h-3.5" />
-          <span>Manual Snapshot & JSON Export/Import</span>
+          <span>Encrypted Full Backups</span>
         </button>
 
         <button
@@ -684,11 +525,13 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
           }`}
         >
           <CloudUpload className="w-3.5 h-3.5" />
-          <span>S3 Offsite Backup</span>
+          <span>Optional S3 Offsite Backup</span>
         </button>
       </div>
 
-      {/* 4D. SUBTAB: S3 OFFSITE BACKUP */}
+      {activeSubTab === 'encrypted_backups' && <EncryptedBackupPanel />}
+
+      {/* Optional S3-compatible offsite backup */}
       {activeSubTab === 's3_backup' && <S3BackupPanel />}
 
       {/* 4A. SUBTAB 1: FACTORY RESET WIZARD */}
@@ -698,7 +541,7 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
           <div className="p-5 rounded-3xl bg-surface/5 backdrop-blur-xl border border-border shadow-xl">
             <h4 className="text-xs font-bold uppercase tracking-wider text-text-muted mb-3 flex items-center gap-2">
               <Database className="w-4 h-4 text-primary" />
-              <span>Current System Data Summary (Will be backed up for 5 Days before wipe)</span>
+              <span>Current System Data Summary (Encrypted full backup is required before wipe)</span>
             </h4>
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3 text-center">
               <div className="p-3 rounded-2xl bg-surface/5 border border-border">
@@ -890,10 +733,10 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
                 </div>
                 <div>
                   <h4 className="text-sm font-bold text-rose-800 dark:text-rose-200">
-                    Step 2: Confirm System Factory Reset & Automatic 5-Day Safety Snapshot
+                    Step 2: Confirm Reset & Required Encrypted Backup
                   </h4>
                   <p className="text-xs text-rose-700 dark:text-rose-300/80 leading-relaxed mt-0.5">
-                    Clicking execute will clear all demo/current inventory, invoices, expenses, patients, and OPD records. An automated full backup snapshot will be saved in your 5-day archive so you can restore it anytime if needed.
+                    Reset starts only after the backend creates and verifies a full encrypted database backup. If backup creation fails, no reset is performed. Sales history remains as a permanent audit trail.
                   </p>
                 </div>
               </div>
@@ -931,7 +774,7 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
                     }`}
                   >
                     <RotateCcw className="w-4 h-4" />
-                    <span>Execute Factory Reset & Save 5-Day Backup</span>
+                    <span>Execute Factory Reset & Save Encrypted Backup</span>
                   </button>
                 </div>
               </div>
@@ -940,320 +783,6 @@ export const SystemResetTab: React.FC<SystemResetTabProps> = ({
         </div>
       )}
 
-      {/* 4B. SUBTAB 2: 5-DAY ROLLING BACKUPS & RESTORE LIST */}
-      {activeSubTab === 'backups' && (
-        <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-            <div>
-              <h4 className="text-sm font-bold text-text flex items-center gap-2">
-                <History className="w-4 h-4 text-primary" />
-                <span>5-Day Active Backup Snapshots</span>
-              </h4>
-              <p className="text-xs text-text-muted">
-                Snapshots created during reset or manual capture. Stored for 5 days with instant one-click restore.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={newSnapshotLabel}
-                onChange={e => setNewSnapshotLabel(e.target.value)}
-                placeholder="Snapshot label (optional)"
-                className="px-3 py-1.5 bg-bg/80 border border-border rounded-xl text-text text-xs outline-none focus:border-primary font-mono"
-              />
-              <button
-                id="btn-create-instant-snapshot"
-                onClick={() => {
-                  onCreateManualSnapshot(newSnapshotLabel.trim() || undefined);
-                  setNewSnapshotLabel('');
-                  setStatusMessage({ type: 'success', text: 'Instant backup snapshot created successfully!' });
-                }}
-                className="bg-primary hover:bg-primary-hover text-primary-foreground px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-primary/30 transition cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Take Snapshot Now</span>
-              </button>
-            </div>
-          </div>
-
-          {backupSnapshots.length === 0 ? (
-            <div className="p-8 rounded-3xl bg-surface/5 backdrop-blur-xl border border-border text-center space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-primary/20 border border-primary/30 text-primary flex items-center justify-center mx-auto">
-                <Database className="w-6 h-6" />
-              </div>
-              <h5 className="text-sm font-bold text-text">No Backup Snapshots Saved Yet</h5>
-              <p className="text-xs text-text-muted max-w-md mx-auto">
-                Whenever you perform a factory reset, or click "Take Snapshot Now", a full 5-day backup is created here automatically.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4">
-              {backupSnapshots.map(snap => {
-                const remaining = getRemainingTimeText(snap.expiresAt);
-                const createdDate = new Date(snap.createdAt).toLocaleString('en-IN', {
-                  day: '2-digit',
-                  month: 'short',
-                  year: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                });
-                const expiresDate = new Date(snap.expiresAt).toLocaleString('en-IN', {
-                  day: '2-digit',
-                  month: 'short',
-                  year: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                });
-
-                return (
-                  <div
-                    key={snap.id}
-                    className="p-5 rounded-3xl bg-surface/5 backdrop-blur-xl border border-border hover:border-primary/40 transition-all shadow-xl space-y-4"
-                  >
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h5 className="text-sm font-bold text-text">{snap.label}</h5>
-                          {snap.reason === 'pre_reset_auto' && (
-                            <span className="bg-rose-500/20 text-rose-700 dark:text-rose-300 text-[10px] px-2 py-0.5 rounded-full font-semibold border border-rose-500/30">
-                              Pre-Reset Auto Backup
-                            </span>
-                          )}
-                          {snap.reason === 'manual_snapshot' && (
-                            <span className="bg-primary/20 text-primary text-[10px] px-2 py-0.5 rounded-full font-semibold border border-primary/30">
-                              Manual Snapshot
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-3 text-xs text-text-muted mt-1">
-                          <span>Captured: {createdDate}</span>
-                          <span>•</span>
-                          <span>Expires: {expiresDate}</span>
-                        </div>
-                      </div>
-
-                      {/* Remaining Badge */}
-                      <div className="flex items-center gap-2">
-                        {remaining.expired ? (
-                          <span className="bg-surface text-text-muted text-xs px-3 py-1 rounded-xl border border-border flex items-center gap-1.5">
-                            <Clock className="w-3.5 h-3.5 text-text-muted" />
-                            <span>Expired (&gt; 5 Days)</span>
-                          </span>
-                        ) : (
-                          <span className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs px-3 py-1 rounded-xl border border-emerald-500/30 font-semibold flex items-center gap-1.5">
-                            <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                            <span>Active: {remaining.text}</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Snapshot Stats Bar */}
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs text-text-muted bg-bg/60 p-3 rounded-2xl border border-border font-mono">
-                      <div>
-                        <span className="text-text-muted block text-[10px]">Medicines:</span>
-                        <span className="font-bold text-text">{snap.counts.medicines} SKUs</span>
-                      </div>
-                      <div>
-                        <span className="text-text-muted block text-[10px]">Sales:</span>
-                        <span className="font-bold text-emerald-600 dark:text-emerald-400">{snap.counts.sales} Invoices</span>
-                      </div>
-                      <div>
-                        <span className="text-text-muted block text-[10px]">Patients:</span>
-                        <span className="font-bold text-teal-600 dark:text-teal-400">{snap.counts.patients} Registered</span>
-                      </div>
-                      <div>
-                        <span className="text-text-muted block text-[10px]">OPD Consults:</span>
-                        <span className="font-bold text-cyan-600 dark:text-cyan-400">{snap.counts.opdVisits} Visits</span>
-                      </div>
-                      <div>
-                        <span className="text-text-muted block text-[10px]">Expenses:</span>
-                        <span className="font-bold text-orange-600 dark:text-orange-400">{snap.counts.expenses} Records</span>
-                      </div>
-                    </div>
-
-                    {/* Snapshot Actions */}
-                    <div className="flex items-center justify-between pt-2 border-t border-border flex-wrap gap-2">
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => handleDownloadJSON(snap)}
-                          className="px-3 py-1.5 bg-surface/10 hover:bg-surface/15 text-text rounded-xl text-xs flex items-center gap-1.5 font-medium transition cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5 text-primary" />
-                          <span>Export JSON</span>
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => onDeleteSnapshot(snap.id)}
-                          className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 rounded-xl text-xs flex items-center gap-1 transition cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete</span>
-                        </button>
-
-                        <button
-                          id={`btn-restore-snap-${snap.id}`}
-                          onClick={() => {
-                            setSnapshotToRestore(snap);
-                            setRestorePass('');
-                            setRestoreError(null);
-                          }}
-                          className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-text rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-lg transition cursor-pointer"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Restore This Backup</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* 4C. SUBTAB 3: MANUAL SNAPSHOT & JSON EXPORT/IMPORT */}
-      {activeSubTab === 'file_transfer' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Download JSON Backup */}
-          <div className="p-6 rounded-3xl bg-surface/5 backdrop-blur-2xl border border-border shadow-2xl space-y-4">
-            <div className="w-10 h-10 rounded-2xl bg-primary/20 border border-primary/30 text-primary flex items-center justify-center">
-              <Download className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-sm font-bold text-text">Download Full System Backup (.JSON)</h4>
-              <p className="text-xs text-text-muted mt-1 leading-relaxed">
-                Save an encrypted offsite copy of your entire database (Medicines, Sales Invoices, Expenses, Clinical OPD, Patients, Staff, and Store Settings) to your computer.
-              </p>
-            </div>
-            <button
-              id="btn-download-full-json"
-              onClick={() => handleDownloadJSON()}
-              className="w-full py-2.5 bg-primary hover:bg-primary-hover text-primary-foreground rounded-2xl text-xs font-bold flex items-center justify-center gap-2 shadow-lg shadow-primary/30 transition cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>Download JSON Backup File</span>
-            </button>
-          </div>
-
-          {/* Restore from JSON Backup */}
-          <div className="p-6 rounded-3xl bg-surface/5 backdrop-blur-2xl border border-border shadow-2xl space-y-4">
-            <div className="w-10 h-10 rounded-2xl bg-purple-500/20 border border-purple-500/30 text-purple-600 dark:text-purple-400 flex items-center justify-center">
-              <Upload className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-sm font-bold text-text">Restore From Backup File (.JSON)</h4>
-              <p className="text-xs text-text-muted mt-1 leading-relaxed">
-                Upload a previously exported JSON backup file to completely restore your pharmacy database. Requires Admin authorization.
-              </p>
-            </div>
-
-            <input
-              type="file"
-              ref={fileInputRef}
-              onChange={handleFileUpload}
-              accept=".json"
-              className="hidden"
-            />
-
-            <button
-              id="btn-upload-json-backup"
-              onClick={() => {
-                if (!isUnlocked) {
-                  setPassError('Please unlock with Admin Password above before uploading a restore file.');
-                  return;
-                }
-                fileInputRef.current?.click();
-              }}
-              className="w-full py-2.5 bg-purple-600 hover:bg-purple-500 text-text rounded-2xl text-xs font-bold flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              <span>Upload & Restore Backup File</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 5. RESTORE CONFIRMATION MODAL */}
-      {snapshotToRestore && (
-        <div className="fixed inset-0 bg-[var(--color-overlay)] backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-surface border border-emerald-500/40 rounded-3xl p-6 shadow-2xl space-y-4">
-            <div className="flex items-center gap-3 border-b border-border pb-3">
-              <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                <RotateCcw className="w-5 h-5" />
-              </div>
-              <div>
-                <h4 className="text-base font-bold text-text">Restore Backup Snapshot</h4>
-                <p className="text-xs text-text-muted">{snapshotToRestore.label}</p>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-surface/5 border border-border space-y-2 text-xs">
-              <p className="text-text-muted">
-                You are about to restore this backup created on{' '}
-                <span className="font-mono text-emerald-700 dark:text-emerald-300">
-                  {new Date(snapshotToRestore.createdAt).toLocaleString()}
-                </span>
-                . Current data will be replaced by the snapshot's contents.
-              </p>
-              <div className="font-mono text-text-muted grid grid-cols-2 gap-2 pt-2 border-t border-border">
-                <span>• {snapshotToRestore.counts.medicines} Medicines</span>
-                <span>• {snapshotToRestore.counts.sales} Sales Invoices</span>
-                <span>• {snapshotToRestore.counts.patients} Patients</span>
-                <span>• {snapshotToRestore.counts.opdVisits} OPD Consultations</span>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-text-muted block">
-                Enter Administrator Password to confirm restore:
-              </label>
-              <input
-                type="password"
-                value={restorePass}
-                onChange={e => {
-                  setRestorePass(e.target.value);
-                  setRestoreError(null);
-                }}
-                placeholder="Admin Password"
-                className="w-full p-2.5 bg-bg border border-border rounded-xl text-text text-xs font-mono outline-none focus:border-emerald-400"
-              />
-              {restoreError && (
-                <p className="text-xs text-rose-600 dark:text-rose-400 flex items-center gap-1">
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                  <span>{restoreError}</span>
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-border">
-              <button
-                type="button"
-                onClick={() => {
-                  setSnapshotToRestore(null);
-                  setRestorePass('');
-                  setRestoreError(null);
-                }}
-                className="px-4 py-2 bg-surface/10 hover:bg-surface/15 text-text-muted rounded-xl text-xs font-semibold transition cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmRestore}
-                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-text rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-lg transition cursor-pointer"
-              >
-                <Check className="w-4 h-4" />
-                <span>Confirm & Restore</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

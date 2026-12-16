@@ -531,6 +531,35 @@ export interface BackupStatus {
   nextDueAt?: string;
 }
 
+export type LocalBackupFrequency = 'daily' | 'weekly' | 'monthly';
+
+export interface LocalBackupConfig {
+  enabled: boolean;
+  frequency: LocalBackupFrequency;
+  timeZone: string;
+  retainCount: number;
+  storageDirectory: string;
+  encryptionEnabled: boolean;
+}
+
+export interface LocalBackupRecord {
+  id: string;
+  source: 'manual' | 'scheduled' | 'pre_reset';
+  frequency?: LocalBackupFrequency;
+  status: 'pending' | 'verified' | 'failed';
+  fileName: string;
+  sizeBytes?: number;
+  sha256?: string;
+  error?: string;
+  startedAt: string;
+  completedAt?: string;
+}
+
+export interface LocalBackupStatus {
+  config: LocalBackupConfig;
+  backups: LocalBackupRecord[];
+}
+
 export interface AIProviderConfigStatus {
   configured: boolean;
   baseUrl?: string;
@@ -594,6 +623,52 @@ export const backupApi = {
       body: JSON.stringify({ confirm: 'RESTORE' }),
     }),
   downloadLocal: () => requestBlob('/api/backup/download'),
+  localStatus: () => request<LocalBackupStatus>('/api/backup/local'),
+  saveLocalConfig: (input: Pick<LocalBackupConfig, 'enabled' | 'frequency' | 'timeZone' | 'retainCount'>) =>
+    request<LocalBackupStatus>('/api/backup/local', { method: 'PUT', body: JSON.stringify(input) }),
+  triggerLocal: (source: 'manual' | 'pre_reset' = 'manual') =>
+    request<LocalBackupRecord>('/api/backup/local', { method: 'POST', body: JSON.stringify({ source }) }),
+  downloadStoredLocal: (id: string) =>
+    requestBlob(`/api/backup/local/${encodeURIComponent(id)}/download`),
+  restoreStoredLocal: (id: string) =>
+    request<{ restored: boolean }>(`/api/backup/local/${encodeURIComponent(id)}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ confirm: 'RESTORE' }),
+    }),
+  restoreLocalUpload: async (file: File) => {
+    const formData = new FormData();
+    formData.append('confirm', 'RESTORE');
+    formData.append('file', file);
+    const token = currentToken();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    let res: Response;
+    try {
+      res = await fetch(`${API_BASE_URL}/api/backup/local/restore-upload`, { method: 'POST', headers, body: formData });
+    } catch {
+      throw new ApiError({ type: 'network_error', title: 'Could not reach the KinetiRx server. Check your connection and try again.', status: 0 });
+    }
+    const text = await res.text();
+    let body: unknown = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = null;
+    }
+    if (!res.ok) {
+      if (res.status === 401) {
+        clearToken();
+        if (unauthorizedHandler) unauthorizedHandler();
+      }
+      const parsed = body as Partial<ApiErrorBody> | null;
+      throw new ApiError({
+        type: parsed?.type || 'internal_error',
+        title: parsed?.title || `Request failed (${res.status})`,
+        status: res.status,
+      });
+    }
+    return body as { restored: boolean };
+  },
   restoreFromUpload: async (file: File) => {
     const formData = new FormData();
     formData.append('confirm', 'RESTORE');

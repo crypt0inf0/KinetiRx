@@ -367,38 +367,3 @@ export interface OrganizationOnboardingData {
   pharmacistName: string;
   welcomeNotes?: string;
 }
-
-export interface SystemBackupSnapshot {
-  id: string;
-  createdAt: string; // ISO string
-  expiresAt: string; // ISO string (createdAt + 5 days)
-  label: string;
-  reason: 'pre_reset_auto' | 'manual_snapshot' | 'user_backup';
-  counts: {
-    medicines: number;
-    sales: number;
-    patients: number;
-    expenses: number;
-    opdVisits: number;
-    neededMeds: number;
-    campaigns: number;
-    doctors: number;
-  };
-  payload: {
-    medicines: Medicine[];
-    salesHistory: SalesRecord[];
-    dailyRegister: DailyRegisterState;
-    expenses: ExpenseRecord[];
-    patients: PatientRecord[];
-    patientsDue?: PatientDue[];
-    doctors: DoctorProfile[];
-    neededMeds: NeededMedOrder[];
-    opdVisits: OPDVisit[];
-    marketingCampaigns: MarketingCampaign[];
-    worksheetTasks: WorksheetTask[];
-    employees: Employee[];
-    invoiceConfig: InvoiceConfig;
-    distributors: Distributor[];
-    adminPass: string;
-  };
-}

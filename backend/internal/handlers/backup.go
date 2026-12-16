@@ -3,6 +3,8 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"time"
 
@@ -23,6 +25,13 @@ type backupConfigInput struct {
 	SecretAccessKey string `json:"secretAccessKey" binding:"required"`
 	IntervalDays    int    `json:"intervalDays"`
 	RetainCount     int    `json:"retainCount"`
+}
+
+type localBackupConfigInput struct {
+	Enabled     bool   `json:"enabled"`
+	Frequency   string `json:"frequency" binding:"required"`
+	TimeZone    string `json:"timeZone" binding:"required"`
+	RetainCount int    `json:"retainCount" binding:"required"`
 }
 
 func (d *Deps) requireBackupEncryptionKey(c *gin.Context) bool {
@@ -162,7 +171,7 @@ func (d *Deps) TriggerBackup(c *gin.Context) {
 
 	runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	rec, err := appbackup.Run(runCtx, d.DB, *cfg, d.DatabaseURL, "manual")
+	rec, err := appbackup.Run(runCtx, d.DB, *cfg, d.DatabaseURL, "manual", d.ArchiveEncryptionKey)
 	if err != nil {
 		httpx.Error(c, http.StatusInternalServerError, "backup_failed", "Backup failed: "+err.Error())
 		return
@@ -212,10 +221,11 @@ func (d *Deps) RestoreBackup(c *gin.Context) {
 
 	restoreCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	if err := appbackup.RestoreFromS3(restoreCtx, *cfg, d.DatabaseURL, *rec); err != nil {
+	if err := appbackup.RestoreFromS3(restoreCtx, *cfg, d.DatabaseURL, *rec, d.ArchiveEncryptionKey); err != nil {
 		httpx.Error(c, http.StatusInternalServerError, "restore_failed", "Restore failed: "+err.Error())
 		return
 	}
+	d.DB.Reset()
 	httpx.OK(c, gin.H{"restored": true, "backupId": rec.ID})
 }
 
@@ -223,16 +233,17 @@ func (d *Deps) RestoreBackup(c *gin.Context) {
 // pg_dump and streams it straight to the browser. Works even when no S3
 // destination is configured, since it never touches S3 at all.
 func (d *Deps) DownloadLocalBackup(c *gin.Context) {
-	filename := fmt.Sprintf("kinetirx-backup-%s.dump", time.Now().UTC().Format("20060102-150405"))
+	filename := fmt.Sprintf("kinetirx-backup-%s.krxbackup", time.Now().UTC().Format("20060102-150405"))
 	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
-	c.Header("Content-Type", "application/octet-stream")
+	c.Header("Content-Type", "application/vnd.kinetirx.encrypted-backup")
 
 	dumpCtx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Minute)
 	defer cancel()
-	if err := appbackup.DumpForDownload(dumpCtx, d.DatabaseURL, c.Writer); err != nil {
+	if err := appbackup.DumpForDownload(dumpCtx, d.DatabaseURL, c.Writer, d.ArchiveEncryptionKey); err != nil {
 		// Headers/body may already be partially flushed by the time pg_dump
 		// fails; there's no clean way to turn that into a JSON error
 		// response, so just abort the connection.
+		log.Printf("encrypted backup download failed: %v", err)
 		c.Abort()
 		return
 	}
@@ -242,6 +253,7 @@ func (d *Deps) DownloadLocalBackup(c *gin.Context) {
 // restores the live database from a dump file the operator re-uploads
 // (typically one they previously got from GET /api/backup/download).
 func (d *Deps) RestoreFromUpload(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 20<<30)
 	if c.PostForm("confirm") != "RESTORE" {
 		httpx.BadRequest(c, `To confirm this destructive action, include a "confirm" form field set to RESTORE`)
 		return
@@ -250,6 +262,10 @@ func (d *Deps) RestoreFromUpload(c *gin.Context) {
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
 		httpx.BadRequest(c, "No backup file was uploaded")
+		return
+	}
+	if fileHeader.Size <= 0 || fileHeader.Size > 20<<30 {
+		httpx.BadRequest(c, "Encrypted backup file must be between 1 byte and 20 GB")
 		return
 	}
 	file, err := fileHeader.Open()
@@ -261,9 +277,144 @@ func (d *Deps) RestoreFromUpload(c *gin.Context) {
 
 	restoreCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	if err := appbackup.RestoreFromUpload(restoreCtx, d.DatabaseURL, file); err != nil {
+	if err := appbackup.RestoreFromUpload(restoreCtx, d.DatabaseURL, file, d.ArchiveEncryptionKey); err != nil {
 		httpx.Error(c, http.StatusInternalServerError, "restore_failed", "Restore failed: "+err.Error())
 		return
 	}
+	d.DB.Reset()
+	httpx.OK(c, gin.H{"restored": true})
+}
+
+func (d *Deps) GetLocalBackupStatus(c *gin.Context) {
+	status, err := appbackup.GetLocalStatus(c.Request.Context(), d.DB, d.BackupDirectory)
+	if err != nil {
+		httpx.Internal(c, "Failed to load encrypted backup settings")
+		return
+	}
+	httpx.OK(c, status)
+}
+
+func (d *Deps) PutLocalBackupConfig(c *gin.Context) {
+	var in localBackupConfigInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		httpx.BadRequest(c, "Invalid encrypted backup settings: "+err.Error())
+		return
+	}
+	cfg := appbackup.LocalConfig{
+		Enabled: in.Enabled, Frequency: in.Frequency, TimeZone: in.TimeZone, RetainCount: in.RetainCount,
+	}
+	if err := appbackup.SaveLocalConfig(c.Request.Context(), d.DB, cfg); err != nil {
+		httpx.BadRequest(c, "Could not save encrypted backup settings: "+err.Error())
+		return
+	}
+	d.GetLocalBackupStatus(c)
+}
+
+func (d *Deps) TriggerLocalBackup(c *gin.Context) {
+	var in struct {
+		Source string `json:"source"`
+	}
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&in); err != nil {
+			httpx.BadRequest(c, "Invalid backup request: "+err.Error())
+			return
+		}
+	}
+	if in.Source == "" {
+		in.Source = "manual"
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Minute)
+	defer cancel()
+	rec, err := appbackup.TriggerLocalBackup(ctx, d.DB, d.BackupDirectory, d.DatabaseURL, d.ArchiveEncryptionKey, in.Source)
+	if err != nil {
+		httpx.Error(c, http.StatusInternalServerError, "backup_failed", "Encrypted backup failed: "+err.Error())
+		return
+	}
+	httpx.OK(c, rec)
+}
+
+func (d *Deps) DownloadStoredLocalBackup(c *gin.Context) {
+	rec, err := appbackup.GetLocalBackup(c.Request.Context(), d.DB, c.Param("id"))
+	if err != nil {
+		httpx.Internal(c, "Failed to load backup record")
+		return
+	}
+	if rec == nil {
+		httpx.NotFound(c, "Backup not found")
+		return
+	}
+	file, err := appbackup.OpenLocalBackup(d.BackupDirectory, *rec)
+	if err != nil {
+		httpx.NotFound(c, "Encrypted backup file is unavailable")
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		httpx.Internal(c, "Failed to read backup file")
+		return
+	}
+	c.Header("Content-Disposition", `attachment; filename="`+rec.FileName+`"`)
+	c.Header("Content-Type", "application/vnd.kinetirx.encrypted-backup")
+	c.Header("Content-Length", fmt.Sprint(info.Size()))
+	if _, err := io.Copy(c.Writer, file); err != nil {
+		log.Printf("backup download failed while streaming file (backup_id=%s): %v", rec.ID, err)
+		c.Abort()
+	}
+}
+
+func (d *Deps) RestoreStoredLocalBackup(c *gin.Context) {
+	var in restoreInput
+	if err := c.ShouldBindJSON(&in); err != nil || in.Confirm != "RESTORE" {
+		httpx.BadRequest(c, `To confirm this destructive action, send {"confirm":"RESTORE"}`)
+		return
+	}
+	rec, err := appbackup.GetLocalBackup(c.Request.Context(), d.DB, c.Param("id"))
+	if err != nil {
+		httpx.Internal(c, "Failed to load backup record")
+		return
+	}
+	if rec == nil {
+		httpx.NotFound(c, "Backup not found")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	if err := appbackup.RestoreLocalBackup(ctx, d.BackupDirectory, d.DatabaseURL, d.ArchiveEncryptionKey, *rec); err != nil {
+		httpx.Error(c, http.StatusInternalServerError, "restore_failed", "Encrypted backup restore failed: "+err.Error())
+		return
+	}
+	d.DB.Reset()
+	httpx.OK(c, gin.H{"restored": true, "backupId": rec.ID})
+}
+
+func (d *Deps) RestoreEncryptedUpload(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 20<<30)
+	if c.PostForm("confirm") != "RESTORE" {
+		httpx.BadRequest(c, `To confirm this destructive action, include a "confirm" form field set to RESTORE`)
+		return
+	}
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		httpx.BadRequest(c, "No encrypted backup file was uploaded")
+		return
+	}
+	if fileHeader.Size <= 0 || fileHeader.Size > 20<<30 {
+		httpx.BadRequest(c, "Encrypted backup file must be between 1 byte and 20 GB")
+		return
+	}
+	file, err := fileHeader.Open()
+	if err != nil {
+		httpx.BadRequest(c, "Could not read uploaded encrypted backup")
+		return
+	}
+	defer file.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	if err := appbackup.RestoreLocalUpload(ctx, d.DatabaseURL, file, d.ArchiveEncryptionKey); err != nil {
+		httpx.Error(c, http.StatusInternalServerError, "restore_failed", "Encrypted backup restore failed: "+err.Error())
+		return
+	}
+	d.DB.Reset()
 	httpx.OK(c, gin.H{"restored": true})
 }

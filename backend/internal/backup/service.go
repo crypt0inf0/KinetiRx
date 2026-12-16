@@ -25,6 +25,8 @@ func dumpToFile(ctx context.Context, databaseURL, destPath string) error {
 		"--format=custom",
 		"--no-owner",
 		"--no-privileges",
+		"--exclude-table=public.local_backup_config",
+		"--exclude-table=public.local_backup_history",
 		"--file="+destPath,
 		databaseURL,
 	)
@@ -43,6 +45,8 @@ func restoreFromFile(ctx context.Context, databaseURL, srcPath string) error {
 	cmd := exec.CommandContext(ctx, "pg_restore",
 		"--clean",
 		"--if-exists",
+		"--exit-on-error",
+		"--single-transaction",
 		"--no-owner",
 		"--no-privileges",
 		"--dbname="+databaseURL,
@@ -74,7 +78,7 @@ func sha256File(path string) (string, error) {
 // restorable is not a backup) -> record the result -> enforce retention.
 // Every step's outcome is recorded even on failure, so backup history always
 // reflects what actually happened.
-func Run(ctx context.Context, pool *pgxpool.Pool, cfg Config, databaseURL, source string) (*Record, error) {
+func Run(ctx context.Context, pool *pgxpool.Pool, cfg Config, databaseURL, source string, archiveKey []byte) (*Record, error) {
 	id := uuid.NewString()
 	startedAt := time.Now()
 	if _, err := pool.Exec(ctx,
@@ -84,7 +88,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, cfg Config, databaseURL, sourc
 		return nil, fmt.Errorf("record backup start: %w", err)
 	}
 
-	rec, runErr := run(ctx, cfg, databaseURL, id)
+	rec, runErr := run(ctx, cfg, databaseURL, id, archiveKey)
 	if runErr != nil {
 		errMsg := runErr.Error()
 		pool.Exec(ctx, //nolint:errcheck — best-effort failure record; the original error is what matters to the caller
@@ -121,16 +125,19 @@ type runResult struct {
 	SHA256    string
 }
 
-func run(ctx context.Context, cfg Config, databaseURL, id string) (*runResult, error) {
+func run(ctx context.Context, cfg Config, databaseURL, id string, archiveKey []byte) (*runResult, error) {
 	tmpDir, err := os.MkdirTemp("", "kinetirx-backup-")
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
 
-	dumpPath := filepath.Join(tmpDir, "db.dump")
-	if err := dumpToFile(ctx, databaseURL, dumpPath); err != nil {
+	dumpPath := filepath.Join(tmpDir, "db.krxbackup")
+	if err := dumpEncryptedToFile(ctx, databaseURL, dumpPath, archiveKey); err != nil {
 		return nil, err
+	}
+	if err := verifyEncryptedDump(ctx, dumpPath, archiveKey); err != nil {
+		return nil, fmt.Errorf("verify local encrypted dump: %w", err)
 	}
 
 	info, err := os.Stat(dumpPath)
@@ -142,7 +149,7 @@ func run(ctx context.Context, cfg Config, databaseURL, id string) (*runResult, e
 		return nil, fmt.Errorf("checksum dump file: %w", err)
 	}
 
-	key := fmt.Sprintf("kinetirx-backups/%s-%s.dump", time.Now().UTC().Format("20060102-150405"), id[:8])
+	key := fmt.Sprintf("kinetirx-backups/%s-%s.krxbackup", time.Now().UTC().Format("20060102-150405"), id[:8])
 
 	f, err := os.Open(dumpPath)
 	if err != nil {
@@ -156,7 +163,7 @@ func run(ctx context.Context, cfg Config, databaseURL, id string) (*runResult, e
 	// Verify: download the object back and compare checksums, rather than
 	// trusting HEAD (some S3-compatible servers return spurious 403s on HEAD
 	// for objects that GET can read fine).
-	verifyPath := filepath.Join(tmpDir, "verify.dump")
+	verifyPath := filepath.Join(tmpDir, "verify.krxbackup")
 	body, err := downloadFromS3(ctx, cfg, key)
 	if err != nil {
 		return nil, fmt.Errorf("verify (download): %w", err)
@@ -228,7 +235,7 @@ func enforceRetention(ctx context.Context, pool *pgxpool.Pool, cfg Config) error
 // the live database, checksum-verifying the download before touching
 // anything. Destructive — callers must gate this behind admin auth and an
 // explicit typed confirmation from the operator.
-func RestoreFromS3(ctx context.Context, cfg Config, databaseURL string, rec Record) error {
+func RestoreFromS3(ctx context.Context, cfg Config, databaseURL string, rec Record, archiveKey []byte) error {
 	if rec.S3Key == nil || *rec.S3Key == "" {
 		return fmt.Errorf("backup record has no stored object key")
 	}
@@ -238,7 +245,7 @@ func RestoreFromS3(ctx context.Context, cfg Config, databaseURL string, rec Reco
 	}
 	defer os.RemoveAll(tmpDir)
 
-	destPath := filepath.Join(tmpDir, "restore.dump")
+	destPath := filepath.Join(tmpDir, "restore.krxbackup")
 	body, err := downloadFromS3(ctx, cfg, *rec.S3Key)
 	if err != nil {
 		return err
@@ -264,19 +271,23 @@ func RestoreFromS3(ctx context.Context, cfg Config, databaseURL string, rec Reco
 		}
 	}
 
-	return restoreFromFile(ctx, databaseURL, destPath)
+	dumpPath := filepath.Join(tmpDir, "restore.dump")
+	if err := DecryptFile(destPath, dumpPath, archiveKey); err != nil {
+		return err
+	}
+	return restoreFromFile(ctx, databaseURL, dumpPath)
 }
 
 // RestoreFromUpload restores from a dump file streamed in by the operator
 // (e.g. one they previously downloaded via GET /api/backup/download).
-func RestoreFromUpload(ctx context.Context, databaseURL string, uploaded io.Reader) error {
+func RestoreFromUpload(ctx context.Context, databaseURL string, uploaded io.Reader, archiveKey []byte) error {
 	tmpDir, err := os.MkdirTemp("", "kinetirx-restore-upload-")
 	if err != nil {
 		return fmt.Errorf("create temp dir: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
 
-	destPath := filepath.Join(tmpDir, "restore.dump")
+	destPath := filepath.Join(tmpDir, "restore.krxbackup")
 	f, err := os.Create(destPath)
 	if err != nil {
 		return fmt.Errorf("create local file: %w", err)
@@ -287,13 +298,17 @@ func RestoreFromUpload(ctx context.Context, databaseURL string, uploaded io.Read
 	}
 	f.Close()
 
-	return restoreFromFile(ctx, databaseURL, destPath)
+	dumpPath := filepath.Join(tmpDir, "restore.dump")
+	if err := DecryptFile(destPath, dumpPath, archiveKey); err != nil {
+		return err
+	}
+	return restoreFromFile(ctx, databaseURL, dumpPath)
 }
 
 // DumpForDownload runs a fresh pg_dump directly to w — used by
 // GET /api/backup/download so "download a local backup" works even when no
 // S3 destination is configured at all.
-func DumpForDownload(ctx context.Context, databaseURL string, w io.Writer) error {
+func DumpForDownload(ctx context.Context, databaseURL string, w io.Writer, archiveKey []byte) error {
 	tmpDir, err := os.MkdirTemp("", "kinetirx-local-dump-")
 	if err != nil {
 		return fmt.Errorf("create temp dir: %w", err)
@@ -309,6 +324,5 @@ func DumpForDownload(ctx context.Context, databaseURL string, w io.Writer) error
 		return fmt.Errorf("reopen dump file: %w", err)
 	}
 	defer f.Close()
-	_, err = io.Copy(w, f)
-	return err
+	return EncryptArchive(w, f, archiveKey)
 }

@@ -98,14 +98,14 @@ func runServer(ctx context.Context) {
 	}
 
 	tokens := auth.NewTokenIssuer(cfg.JWTSecret, cfg.JWTAccessTokenTTL)
-	deps := handlers.NewDeps(pool, tokens, cfg.GeminiAPIKey, cfg.DatabaseURL, cfg.BackupEncryptionKey)
+	deps := handlers.NewDeps(pool, tokens, cfg.GeminiAPIKey, cfg.DatabaseURL, cfg.BackupEncryptionKey, cfg.ArchiveEncryptionKey, cfg.BackupDirectory)
 	if cfg.GeminiAPIKey == "" {
 		log.Println("startup: GEMINI_API_KEY not set — /api/ocr/parse-bill and /api/ai/ask will return fallback responses")
 	}
 	if len(cfg.BackupEncryptionKey) == 0 {
 		log.Println("startup: BACKUP_ENCRYPTION_KEY not set — S3 offsite backup can't be configured until it is")
 	} else {
-		go backup.StartScheduler(ctx, pool, cfg.BackupEncryptionKey, cfg.DatabaseURL)
+		go backup.StartScheduler(ctx, pool, cfg.BackupEncryptionKey, cfg.ArchiveEncryptionKey, cfg.DatabaseURL)
 	}
 
 	router := gin.New()

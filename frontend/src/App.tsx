@@ -110,10 +110,8 @@ import {
   NeededMedOrder,
   OPDVisit,
   OrganizationOnboardingData,
-  PatientDue,
   PatientRecord,
   SalesRecord,
-  SystemBackupSnapshot,
   TabType,
   WorksheetTask,
 } from './types';
@@ -121,6 +119,7 @@ import {
   ApiError,
   authApi,
   AuthUser,
+  backupApi,
   clearToken,
   CrudClient,
   dailyRegisterApi,
@@ -201,29 +200,6 @@ const emptyInvoiceConfig: InvoiceConfig = {
   addr: '',
   terms: '',
 };
-
-// Best-effort bulk create-or-update against a per-entity REST resource — used
-// by the backup/restore and factory-reset flows, which operate on whole
-// collections at once even though the backend only exposes one-record-at-a-
-// time CRUD (there is intentionally no bulk "replace everything" endpoint;
-// see backend/API.md "Deliberately not implemented").
-async function bulkUpsert<T extends { id: string }>(crud: CrudClient<T>, items: T[]): Promise<void> {
-  await Promise.all(
-    items.map(async item => {
-      try {
-        await crud.create(item);
-      } catch (err) {
-        if (err instanceof ApiError && (err.status === 409 || err.status === 400)) {
-          try {
-            await crud.update(item.id, item);
-          } catch {
-            // best effort — leave this one record out rather than aborting the whole restore
-          }
-        }
-      }
-    })
-  );
-}
 
 export function App() {
   // Current active navigation tab
@@ -531,193 +507,6 @@ export function App() {
     );
   };
 
-  // 5-Day Rolling Backup Snapshots State — a local-only convenience export/
-  // import feature, independent of the real per-entity server sync above.
-  const [backupSnapshots, setBackupSnapshots] = useState<SystemBackupSnapshot[]>(() => {
-    try {
-      const saved = localStorage.getItem('pcp_backup_snapshots_v1');
-      if (saved) {
-        return JSON.parse(saved);
-      }
-    } catch (e) {
-      console.error('Error loading backup snapshots', e);
-    }
-    return [];
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('pcp_backup_snapshots_v1', JSON.stringify(backupSnapshots));
-    } catch (e) {
-      console.error('Failed to save backup snapshots to localStorage', e);
-    }
-  }, [backupSnapshots]);
-
-  const handleCreateSnapshot = (
-    label?: string,
-    reason: 'pre_reset_auto' | 'manual_snapshot' | 'user_backup' = 'manual_snapshot'
-  ) => {
-    const now = new Date();
-    const expires = new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000);
-    const snapLabel =
-      label ||
-      `Snapshot (${now.toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-      })} ${now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})`;
-
-    const newSnapshot: SystemBackupSnapshot = {
-      id: `snap_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      createdAt: now.toISOString(),
-      expiresAt: expires.toISOString(),
-      label: snapLabel,
-      reason,
-      counts: {
-        medicines: medicines.length,
-        sales: salesHistory.length,
-        patients: patients.length,
-        expenses: expenses.length,
-        opdVisits: opdVisits.length,
-        neededMeds: neededMeds.length,
-        campaigns: marketingCampaigns.length,
-        doctors: doctors.length,
-      },
-      payload: {
-        medicines,
-        salesHistory,
-        dailyRegister,
-        expenses,
-        patients,
-        // Runtime shape here is actually PatientRecord (see the
-        // dueKhataAsPatientRecordApi comment in src/lib/api.ts) even though
-        // SystemBackupSnapshot's payload type declares PatientDue[].
-        patientsDue: patientsDue as unknown as PatientDue[],
-        neededMeds,
-        opdVisits,
-        marketingCampaigns,
-        worksheetTasks,
-        employees,
-        invoiceConfig,
-        distributors,
-        doctors,
-        adminPass: '',
-      },
-    };
-
-    setBackupSnapshots(prev => [newSnapshot, ...prev]);
-    return newSnapshot;
-  };
-
-  // Push a restored payload's collections to the real backend (best-effort
-  // create-or-update per record — see `bulkUpsert`) and reflect them
-  // locally. There is intentionally no server-side bulk-replace endpoint.
-  const applyRestorePayload = async (p: {
-    medicines?: Medicine[];
-    distributors?: Distributor[];
-    patients?: PatientRecord[];
-    patientsDue?: PatientRecord[];
-    salesHistory?: SalesRecord[];
-    expenses?: ExpenseRecord[];
-    neededMeds?: NeededMedOrder[];
-    doctors?: DoctorProfile[];
-    opdVisits?: OPDVisit[];
-    marketingCampaigns?: MarketingCampaign[];
-    worksheetTasks?: WorksheetTask[];
-    employees?: Employee[];
-    dailyRegister?: DailyRegister;
-    invoiceConfig?: InvoiceConfig;
-  }) => {
-    try {
-      await Promise.all([
-        p.medicines ? bulkUpsert(medicinesApi, p.medicines) : undefined,
-        p.distributors ? bulkUpsert(distributorsApi, p.distributors) : undefined,
-        p.patients ? bulkUpsert(patientsApi, p.patients) : undefined,
-        p.patientsDue ? bulkUpsert(dueKhataAsPatientRecordApi, p.patientsDue) : undefined,
-        p.salesHistory ? bulkUpsert(salesCrud, p.salesHistory) : undefined,
-        p.expenses ? bulkUpsert(expensesApi, p.expenses) : undefined,
-        p.neededMeds ? bulkUpsert(neededMedsApi, p.neededMeds) : undefined,
-        p.opdVisits ? bulkUpsert(opdVisitsApi, p.opdVisits) : undefined,
-        p.marketingCampaigns ? bulkUpsert(marketingCampaignsApi, p.marketingCampaigns) : undefined,
-        p.worksheetTasks ? bulkUpsert(worksheetTasksApi, p.worksheetTasks) : undefined,
-        p.employees ? bulkUpsert(employeesApi, p.employees) : undefined,
-        p.doctors ? bulkUpsert(doctorsApi, p.doctors) : undefined,
-      ]);
-      if (p.invoiceConfig) await invoiceConfigApi.put(p.invoiceConfig);
-      if (p.dailyRegister) await dailyRegisterApi.put(p.dailyRegister);
-    } catch (err) {
-      showError('Some records failed to restore to the server. Reload to see the true current state.', err);
-    }
-
-    if (p.medicines) setMedicinesRaw(p.medicines);
-    if (p.distributors) setDistributorsRaw(p.distributors);
-    if (p.patients) setPatientsRaw(p.patients);
-    if (p.patientsDue) setPatientsDueRaw(p.patientsDue);
-    if (p.salesHistory) setSalesHistoryRaw(p.salesHistory);
-    if (p.expenses) setExpensesRaw(p.expenses);
-    if (p.neededMeds) setNeededMedsRaw(p.neededMeds);
-    if (p.opdVisits) setOpdVisitsRaw(p.opdVisits);
-    if (p.marketingCampaigns) setMarketingCampaignsRaw(p.marketingCampaigns);
-    if (p.worksheetTasks) setWorksheetTasksRaw(p.worksheetTasks);
-    if (p.employees) setEmployeesRaw(p.employees);
-    if (p.doctors) setDoctorsRaw(p.doctors);
-    if (p.dailyRegister) setDailyRegisterRaw(p.dailyRegister);
-    if (p.invoiceConfig) setInvoiceConfigRaw(p.invoiceConfig);
-    setCurrentTab('dashboard');
-  };
-
-  const handleRestoreSnapshot = (snapshot: SystemBackupSnapshot) => {
-    if (!snapshot || !snapshot.payload) return;
-    const p = snapshot.payload;
-    void applyRestorePayload({
-      medicines: p.medicines,
-      distributors: p.distributors,
-      patients: p.patients,
-      patientsDue: p.patientsDue as unknown as PatientRecord[] | undefined,
-      salesHistory: p.salesHistory,
-      expenses: p.expenses,
-      neededMeds: p.neededMeds,
-      opdVisits: p.opdVisits,
-      marketingCampaigns: p.marketingCampaigns,
-      worksheetTasks: p.worksheetTasks,
-      employees: p.employees,
-      doctors: p.doctors,
-      dailyRegister: p.dailyRegister as DailyRegister,
-      invoiceConfig: p.invoiceConfig,
-    });
-  };
-
-  const handleRestoreFromFile = (fileContent: string): boolean => {
-    try {
-      const data = JSON.parse(fileContent);
-      if (data.medicines || data.salesHistory || data.invoiceConfig || data.doctors) {
-        void applyRestorePayload({
-          medicines: data.medicines,
-          distributors: data.distributors,
-          patients: data.patients,
-          patientsDue: data.patientsDue,
-          salesHistory: data.salesHistory,
-          expenses: data.expenses,
-          neededMeds: data.neededMeds,
-          opdVisits: data.opdVisits,
-          marketingCampaigns: data.marketingCampaigns,
-          worksheetTasks: data.worksheetTasks,
-          employees: data.employees,
-          doctors: data.doctors,
-          dailyRegister: data.dailyRegister,
-          invoiceConfig: data.invoiceConfig,
-        });
-        return true;
-      }
-    } catch (e) {
-      console.error('Failed to parse backup JSON file', e);
-    }
-    return false;
-  };
-
-  const handleDeleteSnapshot = (snapshotId: string) => {
-    setBackupSnapshots(prev => prev.filter(s => s.id !== snapshotId));
-  };
-
   // Factory Reset — the backend intentionally has no single "wipe
   // everything" endpoint (see backend/API.md "Deliberately not
   // implemented"), so this loops the documented per-entity DELETE
@@ -731,13 +520,15 @@ export function App() {
   ) => {
     if (!currentUser) return;
 
-    handleCreateSnapshot(
-      `Pre-Reset Automatic Backup (${new Date().toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-      })} ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})`,
-      'pre_reset_auto'
-    );
+    try {
+      await backupApi.triggerLocal('pre_reset');
+    } catch (err) {
+      showError(
+        'Factory reset was not started because a verified encrypted pre-reset backup could not be created.',
+        err
+      );
+      return;
+    }
 
     try {
       await Promise.all([
@@ -1192,7 +983,7 @@ export function App() {
               />
             )}
 
-            {/* 14. SYSTEM FACTORY RESET & 5-DAY BACKUP */}
+            {/* 14. SYSTEM FACTORY RESET & ENCRYPTED BACKUP */}
             {currentTab === 'system-reset' && (
               <SystemResetTab
                 currentUser={currentUser}
@@ -1210,13 +1001,8 @@ export function App() {
                 worksheetTasks={worksheetTasks}
                 employees={employees}
                 distributors={distributors}
-                backupSnapshots={backupSnapshots}
                 onNavigateToSettings={() => handleSelectTab('invoice-settings')}
                 onExecuteFactoryReset={handleExecuteFactoryReset}
-                onRestoreSnapshot={handleRestoreSnapshot}
-                onCreateManualSnapshot={handleCreateSnapshot}
-                onDeleteSnapshot={handleDeleteSnapshot}
-                onRestoreFromFile={handleRestoreFromFile}
               />
             )}
           </div>

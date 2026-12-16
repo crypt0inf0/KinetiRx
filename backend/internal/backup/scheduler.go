@@ -14,23 +14,23 @@ import (
 // isn't lost or reset just because the process happened to restart partway
 // through it, since "due" is always computed from the last verified
 // backup's timestamp in the database, not from in-memory state.
-func StartScheduler(ctx context.Context, pool *pgxpool.Pool, encKey []byte, databaseURL string) {
+func StartScheduler(ctx context.Context, pool *pgxpool.Pool, encKey, archiveKey []byte, databaseURL string) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 
-	checkAndRun(ctx, pool, encKey, databaseURL)
+	checkAndRun(ctx, pool, encKey, archiveKey, databaseURL)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			checkAndRun(ctx, pool, encKey, databaseURL)
+			checkAndRun(ctx, pool, encKey, archiveKey, databaseURL)
 		}
 	}
 }
 
-func checkAndRun(ctx context.Context, pool *pgxpool.Pool, encKey []byte, databaseURL string) {
+func checkAndRun(ctx context.Context, pool *pgxpool.Pool, encKey, archiveKey []byte, databaseURL string) {
 	cfg, err := GetConfig(ctx, pool, encKey)
 	if err != nil {
 		if err != ErrNotConfigured {
@@ -53,7 +53,7 @@ func checkAndRun(ctx context.Context, pool *pgxpool.Pool, encKey []byte, databas
 	log.Printf("backup scheduler: running scheduled backup (interval=%dd, last verified=%s)", cfg.IntervalDays, lastVerified)
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	if _, err := Run(runCtx, pool, *cfg, databaseURL, "scheduled"); err != nil {
+	if _, err := Run(runCtx, pool, *cfg, databaseURL, "scheduled", archiveKey); err != nil {
 		log.Printf("backup scheduler: scheduled backup failed: %v", err)
 		return
 	}

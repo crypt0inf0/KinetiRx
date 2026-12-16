@@ -1,12 +1,16 @@
 package handlers
 
 import (
+	"context"
 	"errors"
+	"log"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 
 	"kinetirx/backend/internal/auth"
+	appbackup "kinetirx/backend/internal/backup"
 	"kinetirx/backend/internal/httpx"
 	"kinetirx/backend/internal/middleware"
 )
@@ -78,6 +82,21 @@ func (d *Deps) Login(c *gin.Context) {
 		httpx.Internal(c, "Failed to issue access token")
 		return
 	}
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		rec, created, err := appbackup.TriggerScheduledLocalBackup(
+			ctx, d.DB, d.BackupDirectory, d.DatabaseURL, d.ArchiveEncryptionKey,
+		)
+		if err != nil {
+			log.Printf("scheduled encrypted backup after login failed: %v", err)
+			return
+		}
+		if created && rec != nil {
+			log.Printf("scheduled encrypted backup completed (%s)", rec.Source)
+		}
+	}()
 
 	httpx.OK(c, loginResponse{
 		AccessToken: token,

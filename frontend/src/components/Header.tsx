@@ -32,7 +32,7 @@ const tabTitles: Record<string, { title: string; subtitle: string }> = {
   'business-dev': { title: 'Business Dev & Doctor Marketing', subtitle: 'Doctor Outreach & Task List' },
   'employee-mgmt': { title: 'Employee Control & Module Access', subtitle: 'Employee & Permission Control' },
   'invoice-settings': { title: 'Invoice & WhatsApp Settings', subtitle: 'Store Name & Billing Settings' },
-  'system-reset': { title: 'System Factory Reset & 5-Day Backup', subtitle: 'System Reset & 5-Day Backup' },
+  'system-reset': { title: 'System Factory Reset & Encrypted Backups', subtitle: 'System Reset & Encrypted Backups' },
 };
 
 export const Header: React.FC<HeaderProps> = ({

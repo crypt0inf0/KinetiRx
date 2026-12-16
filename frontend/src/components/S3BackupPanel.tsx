@@ -225,6 +225,10 @@ export const S3BackupPanel: React.FC = () => {
         </button>
       </div>
 
+      <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-[11px] text-amber-800 dark:text-amber-200">
+        New S3 archives are encrypted. Archives created by older versions were plaintext and cannot be restored by this version. Verify a new encrypted backup before removing any older objects from your bucket.
+      </div>
+
       {notice && (
         <div
           className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 ${

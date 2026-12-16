@@ -1064,7 +1064,7 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
         <AIProviderPanel />
       </div>
 
-      {/* DEDICATED RESET & 5-DAY BACKUP HIGHLIGHT CARD */}
+      {/* DEDICATED RESET & ENCRYPTED BACKUP HIGHLIGHT CARD */}
       <div className="p-6 rounded-3xl bg-danger/8 backdrop-blur-2xl border border-danger/30 shadow-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-2xl bg-danger/20 border border-danger/30 text-danger flex items-center justify-center shrink-0">
@@ -1078,7 +1078,7 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
               </span>
             </h4>
             <p className="text-xs text-text-muted mt-0.5">
-              Wipe demo/existing data, configure a fresh organization with clean forms, and manage 5-day automated safety backups.
+              Wipe demo/existing data, configure a fresh organization, and manage encrypted full-database backups.
             </p>
           </div>
         </div>
@@ -1090,7 +1090,7 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
             className="btn-danger px-5 py-2.5 rounded-2xl text-xs shrink-0"
           >
             <RotateCcw className="w-4 h-4" />
-            <span>Open Reset & 5-Day Backup Hub</span>
+            <span>Open Reset & Encrypted Backup Hub</span>
           </button>
         )}
       </div>

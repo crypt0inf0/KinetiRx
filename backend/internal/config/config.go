@@ -6,6 +6,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"kinetirx/backend/internal/crypto"
@@ -42,6 +43,12 @@ type Config struct {
 	// validated lazily, only when an operator actually tries to save S3
 	// backup config. Set via BACKUP_ENCRYPTION_KEY (hex, `openssl rand -hex 32`).
 	BackupEncryptionKey []byte
+	// ArchiveEncryptionKey encrypts full-database backup files. It is derived
+	// from BACKUP_ENCRYPTION_KEY when configured, otherwise from JWT_SECRET.
+	ArchiveEncryptionKey []byte
+	// BackupDirectory is the persistent server-side directory for encrypted
+	// full-database backup files.
+	BackupDirectory string
 }
 
 // Load reads configuration from the environment and validates required values.
@@ -59,6 +66,7 @@ func Load() (*Config, error) {
 		AdminBootstrapPassword: os.Getenv("KINETIRX_ADMIN_PASSWORD"),
 		GinMode:                getEnvDefault("GIN_MODE", "release"),
 		JWTAccessTokenTTL:      12 * time.Hour,
+		BackupDirectory:        getEnvDefault("BACKUP_DIRECTORY", filepath.Join("data", "backups")),
 	}
 
 	origins := getEnvDefault("ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:3000")
@@ -84,6 +92,16 @@ func Load() (*Config, error) {
 		}
 		cfg.BackupEncryptionKey = key
 	}
+	backupDirectory, err := filepath.Abs(cfg.BackupDirectory)
+	if err != nil {
+		return nil, fmt.Errorf("resolve BACKUP_DIRECTORY: %w", err)
+	}
+	cfg.BackupDirectory = backupDirectory
+	masterKey := cfg.BackupEncryptionKey
+	if len(masterKey) == 0 {
+		masterKey = []byte(cfg.JWTSecret)
+	}
+	cfg.ArchiveEncryptionKey = crypto.DeriveKey(masterKey, "full-database-backup")
 
 	return cfg, nil
 }

@@ -5,6 +5,7 @@ $installDir = Split-Path -Parent $PSScriptRoot
 $dataRoot = Join-Path $env:ProgramData 'KinetiRx'
 $logDir = Join-Path $dataRoot 'logs'
 $dataDir = Join-Path $dataRoot 'postgres'
+$backupDir = Join-Path $dataRoot 'backups'
 $configPath = Join-Path $dataRoot 'backend.env'
 $portFile = Join-Path $dataRoot 'postgres.port'
 $bootstrapPath = Join-Path $dataRoot 'setup-secrets.json'
@@ -43,7 +44,7 @@ function Ensure-PostgresService {
     Set-Service -Name $ServiceName -StartupType Automatic
 }
 
-New-Item -ItemType Directory -Force -Path $logDir, $dataDir | Out-Null
+New-Item -ItemType Directory -Force -Path $logDir, $dataDir, $backupDir | Out-Null
 & icacls.exe $dataRoot /inheritance:r | Out-Null
 & icacls.exe $dataRoot /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not secure the KinetiRx data directory ACL.' }
@@ -212,6 +213,7 @@ try {
             "DATABASE_URL=postgres://kinetirx_app:$($secrets.AppPassword)@127.0.0.1:$port/kinetirx?sslmode=disable",
             "JWT_SECRET=$($secrets.JwtSecret)",
             "BACKUP_ENCRYPTION_KEY=$($secrets.BackupKey)",
+            "BACKUP_DIRECTORY=$backupDir",
             "PORT=$backendPort",
             'HOST=127.0.0.1',
             'GIN_MODE=release',
@@ -222,6 +224,10 @@ try {
         )
         Set-Content -Encoding ASCII -Path $configPath -Value $configLines
         Remove-Item -LiteralPath $bootstrapPath -Force -ErrorAction SilentlyContinue
+    }
+
+    if (!(Select-String -Path $configPath -Pattern '^BACKUP_DIRECTORY=' -Quiet)) {
+        Add-Content -Encoding ASCII -Path $configPath -Value "BACKUP_DIRECTORY=$backupDir"
     }
 
     Ensure-PostgresService -ServiceName $postgresService -PgCtlPath $pgCtl -DataPath $dataDir -Port $port

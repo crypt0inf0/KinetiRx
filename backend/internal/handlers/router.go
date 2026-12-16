@@ -237,6 +237,12 @@ func RegisterRoutes(r *gin.Engine, d *Deps) {
 			bk.POST("/:id/restore", d.RestoreBackup)
 			bk.GET("/download", d.DownloadLocalBackup)
 			bk.POST("/restore-upload", d.RestoreFromUpload)
+			bk.GET("/local", d.GetLocalBackupStatus)
+			bk.PUT("/local", d.PutLocalBackupConfig)
+			bk.POST("/local", d.TriggerLocalBackup)
+			bk.POST("/local/restore-upload", d.RestoreEncryptedUpload)
+			bk.GET("/local/:id/download", d.DownloadStoredLocalBackup)
+			bk.POST("/local/:id/restore", d.RestoreStoredLocalBackup)
 		}
 	}
 }

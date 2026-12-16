@@ -607,6 +607,36 @@ minutes after 5 wrong attempts, on top of the route's own per-IP rate limit.
 
 ---
 
+## Encrypted Database Backups — `/api/backup/local`
+
+All backup routes require an authenticated admin. Archives use AES-256-GCM;
+the encryption key is derived from `BACKUP_ENCRYPTION_KEY` when configured,
+otherwise from `JWT_SECRET`. Keep the selected secret stable and protected:
+archives cannot be restored without it. Restore operations replace the live
+database rather than merging records and require explicit `RESTORE` confirmation.
+
+| Method | Route | Description |
+|---|---|---|
+| `GET` | `/api/backup/local` | Returns schedule settings, server storage directory, and backup history. |
+| `PUT` | `/api/backup/local` | Saves `{ "enabled": true, "frequency": "daily", "timeZone": "Asia/Kolkata", "retainCount": 30 }`. Frequency is `daily`, `weekly`, or `monthly`. |
+| `POST` | `/api/backup/local` | Creates and verifies an encrypted backup. Optional body: `{ "source": "manual" }`; `pre_reset` is used by factory reset. |
+| `GET` | `/api/backup/local/:id/download` | Downloads a stored encrypted archive. |
+| `POST` | `/api/backup/local/:id/restore` | Restores a stored archive. Body must be `{ "confirm": "RESTORE" }`. |
+| `POST` | `/api/backup/local/restore-upload` | Restores an uploaded encrypted archive (`multipart/form-data`: `file` and `confirm=RESTORE`; max 20 GB). |
+
+When enabled, scheduled backups are attempted after the first successful login
+in each configured daily, weekly, or monthly period. A database uniqueness
+constraint prevents duplicate period backups; failed attempts can be retried.
+Factory reset creates and verifies a `pre_reset` archive first and aborts
+without deleting application data if that backup fails. Docker and the Windows
+installer provide persistent backup directories; other deployments should set
+`BACKUP_DIRECTORY` to persistent storage.
+
+S3 uploads from the current version also use encrypted archives. S3 objects
+created by older versions were plaintext and are not accepted by the current
+restore flow; verify a new encrypted archive before removing older bucket
+objects, and handle any legacy copies according to your data-protection policy.
+
 ## Live Sync — `GET /api/events/stream`
 
 Server-Sent Events feed for multi-device/multi-counter live sync: when one

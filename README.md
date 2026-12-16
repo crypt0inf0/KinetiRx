@@ -82,7 +82,7 @@ KinetiRx handles sensitive patient data and has no scoped API keys, so integrati
 - **Business Development** — doctor outreach / marketing campaigns and worksheet tasks
 - **Employee Management** — role-based staff accounts with per-tab permissions
 - **Invoice Settings** — store letterhead, GST/DL numbers, invoice retention policy, printer config
-- **System Reset** — administrative data-reset tooling with a 5-day rolling backup
+- **Encrypted Backups & System Reset** — full-database AES-256-GCM backups, daily/weekly/monthly first-login scheduling, restore from stored or downloaded archives, and reset protection that requires a verified pre-reset backup
 
 Every route above (except health check and login) requires a valid JWT and
 is authorized server-side against the employee's role/permissions — there is
