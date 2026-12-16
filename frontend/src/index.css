@@ -396,6 +396,5 @@
 .glass-panel,
 .glass-panel-subtle,
 [class*="backdrop-blur"] {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  --tw-backdrop-blur: blur(0px) !important;
 }
