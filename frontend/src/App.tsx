@@ -722,6 +722,13 @@ export function App() {
     );
   }
 
+  const visibleTab =
+    currentUser.role === 'admin' ||
+    currentUser.permissions.includes(currentTab) ||
+    currentTab === 'doctors'
+      ? currentTab
+      : currentUser.permissions[0] || 'doctors';
+
   return (
     <div className="relative flex h-screen w-screen overflow-hidden bg-bg font-sans text-text antialiased selection:bg-primary selection:text-primary-foreground">
       {/* Ambient Clinical Lighting Backdrops (subtle, theme-aware via primary/accent tokens) */}
@@ -734,7 +741,7 @@ export function App() {
 
       {/* Dark Frosted Sidebar */}
       <Sidebar
-        currentTab={currentTab}
+        currentTab={visibleTab}
         setCurrentTab={handleSelectTab}
         isOpenMobile={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
@@ -748,7 +755,7 @@ export function App() {
       <div className="relative z-10 flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Top Frosted Header Bar */}
         <Header
-          currentTab={currentTab}
+          currentTab={visibleTab}
           onOpenMobileMenu={() => setIsMobileSidebarOpen(true)}
           onOpenAIFinder={() => {
             setAiFinderQuery('');
@@ -764,7 +771,7 @@ export function App() {
         <main className="flex-1 overflow-y-auto p-4 md:p-6 bg-transparent">
           <div className="w-full space-y-5">
             {/* 1. DASHBOARD OVERVIEW */}
-            {currentTab === 'dashboard' && (
+            {visibleTab === 'dashboard' && (
               <DashboardTab
                 invoiceConfig={invoiceConfig}
                 medicines={medicines}
@@ -785,7 +792,7 @@ export function App() {
             )}
 
             {/* 2. POS BILLING COUNTER */}
-            {currentTab === 'pos' && (
+            {visibleTab === 'pos' && (
               <POSTab
                 medicines={medicines}
                 setMedicines={setMedicines}
@@ -799,10 +806,18 @@ export function App() {
                 dailyRegister={dailyRegister}
                 setDailyRegister={setDailyRegister}
                 patientsDue={patientsDue}
-                setPatientsDue={setPatientsDue}
+                setPatientsDue={
+                  currentUser.role === 'admin' || currentUser.permissions.includes('due-khata')
+                    ? setPatientsDue
+                    : undefined
+                }
                 patients={patients}
                 doctors={doctors}
-                setPatients={setPatients}
+                setPatients={
+                  currentUser.role === 'admin' || currentUser.permissions.includes('patients')
+                    ? setPatients
+                    : undefined
+                }
                 onPrintInvoice={data => setInvoicePrintData(data)}
                 onOpenAIFinderWithQuery={q => {
                   setAiFinderQuery(q);
@@ -812,7 +827,7 @@ export function App() {
             )}
 
             {/* 3. DAILY SALES REGISTER */}
-            {currentTab === 'daily-sales' && (
+            {visibleTab === 'daily-sales' && (
               <DailySalesTab
                 invoiceConfig={invoiceConfig}
                 currentUser={currentUser}
@@ -827,7 +842,7 @@ export function App() {
             )}
 
             {/* 4. DUE KHATA MANAGEMENT */}
-            {currentTab === 'due-khata' && (
+            {visibleTab === 'due-khata' && (
               <DueKhataTab
                 invoiceConfig={invoiceConfig}
                 patientsDue={patientsDue}
@@ -838,7 +853,7 @@ export function App() {
             )}
 
             {/* 5. SPECIAL MEDICINE ORDERS */}
-            {currentTab === 'medicine-orders' && (
+            {visibleTab === 'medicine-orders' && (
               <MedicineOrdersTab
                 neededMeds={neededMeds}
                 setNeededMeds={setNeededMeds}
@@ -857,7 +872,7 @@ export function App() {
             )}
 
             {/* 6. MEDICINE STOCK ERP INVENTORY */}
-            {currentTab === 'inventory' && (
+            {visibleTab === 'inventory' && (
               <InventoryTab
                 invoiceConfig={invoiceConfig}
                 medicines={medicines}
@@ -871,7 +886,7 @@ export function App() {
             )}
 
             {/* 7. OCR INWARD INVOICE AUTO-SCAN */}
-            {currentTab === 'inward-ocr' && (
+            {visibleTab === 'inward-ocr' && (
               <InwardOCRTab
                 distributors={distributors}
                 setDistributors={setDistributors}
@@ -884,7 +899,7 @@ export function App() {
             )}
 
             {/* 8. OPD & RE-VISITS */}
-            {currentTab === 'opd' && (
+            {visibleTab === 'opd' && (
               <OPDTab
                 opdVisits={opdVisits}
                 onOpenAddOPDModal={() => setAddOPDModalOpen(true)}
@@ -894,7 +909,7 @@ export function App() {
             )}
 
             {/* 9. PATIENT MASTER DATABASE */}
-            {currentTab === 'patients' && (
+            {visibleTab === 'patients' && (
               <PatientsTab
                 invoiceConfig={invoiceConfig}
                 patients={patients}
@@ -909,7 +924,7 @@ export function App() {
               />
             )}
 
-            {currentTab === 'doctors' && (
+            {visibleTab === 'doctors' && (
               <DoctorsTab
                 doctors={doctors}
                 setDoctors={setDoctors}
@@ -918,7 +933,7 @@ export function App() {
             )}
 
             {/* 10. DAILY EXPENDITURES REGISTER */}
-            {currentTab === 'expenses' && (
+            {visibleTab === 'expenses' && (
               <ExpensesTab
                 invoiceConfig={invoiceConfig}
                 expenses={expenses}
@@ -928,7 +943,7 @@ export function App() {
             )}
 
             {/* 11. DOCTOR CAMPAIGN & WORKSHEET */}
-            {currentTab === 'business-dev' && (
+            {visibleTab === 'business-dev' && (
               <BusinessDevTab
                 marketingCampaigns={marketingCampaigns}
                 worksheetTasks={worksheetTasks}
@@ -944,7 +959,7 @@ export function App() {
             )}
 
             {/* 12. EMPLOYEE ACCESS MANAGEMENT */}
-            {currentTab === 'employee-mgmt' && (
+            {visibleTab === 'employee-mgmt' && (
               <EmployeeMgmtTab
                 employees={employees}
                 adminPass=""
@@ -972,7 +987,7 @@ export function App() {
             )}
 
             {/* 13. INVOICE & WHATSAPP SETTINGS */}
-            {currentTab === 'invoice-settings' && (
+            {visibleTab === 'invoice-settings' && (
               <InvoiceSettingsTab
                 invoiceConfig={invoiceConfig}
                 setInvoiceConfig={setInvoiceConfig}
@@ -984,7 +999,7 @@ export function App() {
             )}
 
             {/* 14. SYSTEM FACTORY RESET & ENCRYPTED BACKUP */}
-            {currentTab === 'system-reset' && (
+            {visibleTab === 'system-reset' && (
               <SystemResetTab
                 currentUser={currentUser}
                 adminPass=""

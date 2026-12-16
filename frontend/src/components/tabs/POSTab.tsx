@@ -742,6 +742,10 @@ export const POSTab: React.FC<POSTabProps> = ({
       alert('Select the original invoice from Returns before checking out returned items.');
       return;
     }
+    if (effectiveDue > 0.005 && !setPatientsDue) {
+      alert('This staff account needs Due Khata permission to generate a bill with an outstanding balance. Ask an admin to enable Due Khata or collect payment in full.');
+      return;
+    }
 
     // The field is still on our own auto-guess (never edited, never matched
     // to an existing patient by phone/ID lookup) and doesn't already belong

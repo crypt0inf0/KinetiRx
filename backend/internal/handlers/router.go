@@ -182,9 +182,14 @@ func RegisterRoutes(r *gin.Engine, d *Deps) {
 			emp.DELETE("/:id", middleware.RequireAdmin(), d.DeleteEmployee)
 		}
 
-		// Daily register (cash closing) — singleton GET/PUT
+		// Daily register (cash closing) — POS and Daily Sales also need access
+		// to keep the register in sync with completed transactions.
 		reg := authed.Group("/daily-register")
-		reg.Use(middleware.RequirePermission(models.TabType("daily-calc")))
+		reg.Use(middleware.RequireAnyPermission(
+			models.TabType("daily-calc"),
+			models.TabType("daily-sales"),
+			models.TabType("pos"),
+		))
 		{
 			reg.GET("", d.GetDailyRegister)
 			reg.PUT("", d.PutDailyRegister)
