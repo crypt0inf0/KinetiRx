@@ -69,7 +69,7 @@ func CORS(allowedOrigins []string) gin.HandlerFunc {
 }
 
 // SecurityHeaders sets a conservative baseline of security headers on every
-// response. This is a JSON API (no HTML rendered), so the CSP is locked down hard.
+// response. API responses use a locked-down CSP; the SPA route sets its own.
 func SecurityHeaders() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("X-Content-Type-Options", "nosniff")

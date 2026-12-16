@@ -10,6 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const spaContentSecurityPolicy = "default-src 'self'; script-src 'self' https://js.puter.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://api.puter.com wss://api.puter.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+
 // Register serves the built single-page application when webDir is set.
 // Leaving webDir empty preserves the API-only development server behavior.
 func Register(router *gin.Engine, webDir string) error {
@@ -34,6 +36,7 @@ func Register(router *gin.Engine, webDir string) error {
 			c.Status(http.StatusNotFound)
 			return
 		}
+		c.Header("Content-Security-Policy", spaContentSecurityPolicy)
 
 		name := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
 		if name == "" || name == "." {

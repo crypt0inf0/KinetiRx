@@ -59,3 +59,26 @@ func TestRegisterRequiresIndexFile(t *testing.T) {
 		t.Fatal("expected an error for a web directory without index.html")
 	}
 }
+
+func TestRegisterSetsSPAContentSecurityPolicy(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	webDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("app shell"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Header("Content-Security-Policy", "default-src 'none'")
+		c.Next()
+	})
+	if err := Register(router, webDir); err != nil {
+		t.Fatal(err)
+	}
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := response.Header().Get("Content-Security-Policy"); got != spaContentSecurityPolicy {
+		t.Fatalf("SPA CSP = %q, want %q", got, spaContentSecurityPolicy)
+	}
+}
