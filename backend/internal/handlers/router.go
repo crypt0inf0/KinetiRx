@@ -75,11 +75,15 @@ func RegisterRoutes(r *gin.Engine, d *Deps) {
 		}
 
 		// Patients
+		authed.GET(
+			"/patients/next-id",
+			middleware.RequireAnyPermission(models.TabType("patients"), models.TabType("pos")),
+			d.NextPatientID,
+		)
 		pat := authed.Group("/patients")
 		pat.Use(middleware.RequirePermission(models.TabType("patients")))
 		{
 			pat.GET("", d.ListPatients)
-			pat.GET("/next-id", d.NextPatientID)
 			pat.GET("/:id", d.GetPatient)
 			pat.POST("", d.CreatePatient)
 			pat.PUT("/:id", d.UpdatePatient)

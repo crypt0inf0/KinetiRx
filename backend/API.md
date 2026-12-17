@@ -173,6 +173,7 @@ Permission: `patients`.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/patients` | List all patients |
+| GET | `/api/patients/next-id` | Reserve a patient ID (`patients` or `pos` permission) |
 | GET | `/api/patients/:id` | Get one patient |
 | POST | `/api/patients` | Create |
 | PUT | `/api/patients/:id` | Full update |
@@ -345,6 +346,25 @@ sales records (e.g. a return), preserving an audit trail.
   "ageGender": "string | null",
   "paidAmount": 0,
   "dueAmount": 0,
+  "patientProfile": {
+    "id": "same as patientRef",
+    "name": "string",
+    "phone": "string",
+    "age": "string | null",
+    "gender": "string | null",
+    "ageGender": "string | null",
+    "addr": "string | null",
+    "address": "string | null",
+    "doc": "string | null",
+    "doctor": "string | null",
+    "reason": "string | null",
+    "totalDue": 0,
+    "dueAmount": 0,
+    "lastDate": "YYYY-MM-DD",
+    "lastVisitDate": "YYYY-MM-DD",
+    "totalVisits": 1,
+    "purchaseHistory": []
+  },
   "duePayment": {
     "method": "Cash",
     "allocations": [
@@ -363,6 +383,11 @@ payments against previous invoices are stored in the separate payment ledger.
 On successful checkout, the sale response includes a transient `duePayment`
 receipt with the selected allocations and their remaining balances; this
 receipt is not part of later sale-history reads.
+For a new POS customer, `patientProfile` optionally creates the profile in
+the same transaction as the sale and links the sale to it. This create-only
+checkout path requires `pos` permission; it does not grant POS staff access to
+list, read, or edit the patient directory. The sale response sets
+`patientProfileCreated` when a new profile was inserted.
 If `patientId` is supplied but doesn't reference an existing patient, the
 insert fails with `409 conflict` (foreign key violation).
 

@@ -433,6 +433,9 @@ export function App() {
       case 'doctors':
         doctorsApi.list().then(setDoctorsRaw).catch(() => {});
         break;
+      case 'patients':
+        patientsApi.list().then(setPatientsRaw).catch(() => {});
+        break;
       case 'sales':
         salesApi.list().then(setSalesHistoryRaw).catch(() => {});
         break;
@@ -817,7 +820,9 @@ export function App() {
                 salesHistory={salesHistory}
                 setSalesHistory={setSalesHistory}
                 setSalesHistoryRaw={setSalesHistoryRaw}
-                createSale={(sale, duePayment) => salesApi.create(sale, duePayment)}
+                createSale={(sale, duePayment, patientProfile) =>
+                  salesApi.create(sale, duePayment, patientProfile)
+                }
                 dailyRegister={dailyRegister}
                 setDailyRegister={setDailyRegister}
                 patientsDue={patientsDue}
@@ -828,6 +833,7 @@ export function App() {
                     : undefined
                 }
                 patients={patients}
+                setPatientsRaw={setPatientsRaw}
                 doctors={doctors}
                 setPatients={
                   currentUser.role === 'admin' || currentUser.permissions.includes('patients')

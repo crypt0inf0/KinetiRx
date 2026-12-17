@@ -25,6 +25,7 @@ type saleInput struct {
 	Patient           *string                  `json:"patient"`
 	PatientID         *string                  `json:"patientId"`
 	PatientRef        *string                  `json:"patientRef"`
+	PatientProfile    *patientInput            `json:"patientProfile"`
 	DuePayment        *duePaymentInput         `json:"duePayment"`
 	ReturnOfSaleID    *string                  `json:"returnOfSaleId"`
 	ReturnOfInvoiceNo *string                  `json:"returnOfInvoiceNo"`
@@ -118,6 +119,21 @@ func (d *Deps) CreateSale(c *gin.Context) {
 		httpx.BadRequest(c, "Previous due balances cannot be settled as part of a return")
 		return
 	}
+	if in.PatientProfile != nil {
+		if in.ReturnOfSaleID != nil {
+			httpx.BadRequest(c, "Patient profiles can only be created during a new sale")
+			return
+		}
+		if in.PatientRef == nil || *in.PatientRef == "" ||
+			in.PatientProfile.ID == "" || in.PatientProfile.ID != *in.PatientRef {
+			httpx.BadRequest(c, "Patient profile ID must match the sale patient reference")
+			return
+		}
+		if in.PatientID != nil && *in.PatientID != in.PatientProfile.ID {
+			httpx.BadRequest(c, "Patient profile ID must match the sale patient ID")
+			return
+		}
+	}
 	if in.ReturnOfSaleID == nil {
 		for _, item := range in.ItemsDetail {
 			if item.Qty < 0 {
@@ -153,6 +169,21 @@ func (d *Deps) CreateSale(c *gin.Context) {
 			return
 		}
 	}
+	patientProfileCreated := false
+	if in.PatientProfile != nil {
+		patient, created, err := createPOSPatientProfileInTx(c.Request.Context(), tx, in.PatientProfile)
+		if err != nil {
+			var conflict patientProfileConflictError
+			if errors.As(err, &conflict) {
+				httpx.Conflict(c, conflict.Error())
+			} else {
+				httpx.Internal(c, "Failed to create patient profile during checkout")
+			}
+			return
+		}
+		in.PatientID = &patient.ID
+		patientProfileCreated = created
+	}
 
 	const q = `
 		INSERT INTO sales_history (id, inv, invoice_no, date, cust, name, patient, patient_id, patient_ref, return_of_sale_id, return_of_invoice_no, phone, items, qty, amt,
@@ -167,6 +198,9 @@ func (d *Deps) CreateSale(c *gin.Context) {
 	if err != nil {
 		httpx.Conflict(c, "Failed to create sale (id may already exist, or patientId does not reference an existing patient): "+err.Error())
 		return
+	}
+	if patientProfileCreated {
+		s.PatientProfileCreated = true
 	}
 	if in.DueAmount != nil && *in.DueAmount > 0.005 && in.PatientRef != nil && *in.PatientRef != "" {
 		if err := createDueInvoice(c.Request.Context(), tx, id, *in.PatientRef, stringValue(in.InvoiceNo, stringValue(in.Inv, "")), in.Date, *in.DueAmount); err != nil {
@@ -202,6 +236,9 @@ func (d *Deps) CreateSale(c *gin.Context) {
 		return
 	}
 	d.Events.Publish("sales")
+	if patientProfileCreated {
+		d.Events.Publish("patients")
+	}
 	if (in.DueAmount != nil && *in.DueAmount > 0.005) || in.DuePayment != nil {
 		d.Events.Publish("dueKhata")
 	}

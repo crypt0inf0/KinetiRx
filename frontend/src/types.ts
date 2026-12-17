@@ -156,6 +156,7 @@ export interface SalesRecord {
   paidAmount?: number;
   dueAmount?: number;
   duePayment?: DuePaymentResult;
+  patientProfileCreated?: boolean;
 }
 
 export interface DuePaymentAllocation {

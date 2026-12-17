@@ -122,6 +122,33 @@ const getBilledUnitPrice = (item: CartItem) => {
 const getBilledUnitName = (item: CartItem) =>
   Number(item.tabsPerStrip) > 1 ? 'tablets' : 'units';
 
+const isStockTrackedMedicine = (item: Medicine | LabTest): item is Medicine =>
+  'pack' in item && !(item.isLabTest && item.trackStock === false);
+
+const getCartStockUsage = (item: CartItem): number => {
+  const qty = Math.abs(Number(item.qty ?? item.quantity ?? 0));
+  if (!Number.isFinite(qty) || item.isReturn || item.unitType === 'return') return 0;
+  if (item.unitType !== 'loose') return qty;
+  return qty / Math.max(1, Number(item.tabsPerStrip) || 1);
+};
+
+const getMedicineStockUsage = (
+  cart: CartItem[],
+  medicineId: string,
+  excludedCartId?: string
+): number =>
+  cart.reduce((total, item) => {
+    if (
+      item.cartId === excludedCartId ||
+      item.isReturn ||
+      item.unitType === 'return' ||
+      (item.itemId !== medicineId && item.medicineId !== medicineId && item.id !== medicineId)
+    ) {
+      return total;
+    }
+    return total + getCartStockUsage(item);
+  }, 0);
+
 const getBilledInvoiceItem = (
   item: CartItem
 ): InvoicePrintData['items'][number] & { hsn?: string; gst?: number } => {
@@ -179,7 +206,8 @@ export interface POSTabProps {
   setSalesHistoryRaw?: React.Dispatch<React.SetStateAction<SalesRecord[]>>;
   createSale?: (
     sale: SalesRecord,
-    duePayment?: { method: string; allocations: DuePaymentAllocation[] }
+    duePayment?: { method: string; allocations: DuePaymentAllocation[] },
+    patientProfile?: PatientRecord
   ) => Promise<SalesRecord>;
   dailyRegister?: DailyRegister;
   setDailyRegister?: React.Dispatch<React.SetStateAction<DailyRegister>>;
@@ -188,6 +216,7 @@ export interface POSTabProps {
   setPatientsDueRaw?: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
   patients?: PatientRecord[];
   setPatients?: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
+  setPatientsRaw?: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
   doctors: DoctorProfile[];
   onPrintInvoice: (data: InvoicePrintData) => void;
   onOpenAIFinder?: (prefillQuery?: string) => void;
@@ -213,6 +242,7 @@ export const POSTab: React.FC<POSTabProps> = ({
   setPatientsDueRaw,
   patients = [],
   setPatients,
+  setPatientsRaw,
   doctors,
   onPrintInvoice,
   onOpenAIFinder,
@@ -594,7 +624,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     item: Medicine | LabTest,
     unitType: 'strip' | 'loose' | 'return',
     customQty?: number
-  ) => {
+  ): boolean => {
     const isLoose = unitType === 'loose';
     const isReturn = unitType === 'return';
     const tabs = 'tabsPerStrip' in item ? Number(item.tabsPerStrip) || 10 : 1;
@@ -612,6 +642,21 @@ export const POSTab: React.FC<POSTabProps> = ({
 
     const qty = customQty !== undefined ? customQty : 1;
     const signedQty = isReturn ? -Math.abs(qty) : qty;
+
+    if (!isReturn && isStockTrackedMedicine(item)) {
+      const stock = Number(item.stock);
+      const requestedStock = isLoose ? qty / Math.max(1, tabs) : qty;
+      const alreadyReserved = getMedicineStockUsage(cart, item.id);
+      if (!Number.isFinite(stock) || stock <= 0 || alreadyReserved + requestedStock > stock + 0.000001) {
+        const remaining = Math.max(0, (Number.isFinite(stock) ? stock : 0) - alreadyReserved);
+        alert(
+          stock <= 0
+            ? `${item.name} is out of stock and cannot be added to the bill.`
+            : `Insufficient stock for ${item.name}. Available: ${remaining.toFixed(3)} stock units.`
+        );
+        return false;
+      }
+    }
 
     // Check if matching item already exists in cart with same unitType
     const existingIndex = cart.findIndex(
@@ -660,6 +705,7 @@ export const POSTab: React.FC<POSTabProps> = ({
 
       setCart(prev => [...prev, newItem]);
     }
+    return true;
   };
 
   // Barcode scan (hardware USB scanner + camera) → find matching medicine/lab test and add to cart
@@ -682,8 +728,10 @@ export const POSTab: React.FC<POSTabProps> = ({
     const match: Medicine | LabTest | undefined =
       medicines.find(m => m.barcode === trimmed) || labTests.find(t => t.barcode === trimmed);
     if (match) {
-      handleAddToCart(match, 'strip', 1);
-      setScanFeedback({ ok: true, msg: `Added: ${match.name}` });
+      const added = handleAddToCart(match, 'strip', 1);
+      setScanFeedback(added
+        ? { ok: true, msg: `Added: ${match.name}` }
+        : { ok: false, msg: `${match.name} could not be added because stock is unavailable.` });
     } else {
       handleSearchQueryChange(trimmed);
       setScanFeedback({ ok: false, msg: `No item found for barcode ${trimmed} — showing search instead` });
@@ -700,6 +748,31 @@ export const POSTab: React.FC<POSTabProps> = ({
     if (newQty <= 0) {
       handleRemoveItem(cartId);
       return;
+    }
+    const currentItem = cart.find(item => item.cartId === cartId);
+    const medicineId = currentItem?.itemId || currentItem?.medicineId || currentItem?.id;
+    const medicine = medicineId ? medicinesById.get(medicineId) : undefined;
+    if (
+      currentItem &&
+      medicine &&
+      !currentItem.isReturn &&
+      currentItem.unitType !== 'return' &&
+      isStockTrackedMedicine(medicine)
+    ) {
+      const stock = Number(medicine.stock);
+      const requestedStock =
+        currentItem.unitType === 'loose'
+          ? Math.abs(newQty) / Math.max(1, Number(currentItem.tabsPerStrip) || 1)
+          : Math.abs(newQty);
+      const otherReserved = getMedicineStockUsage(cart, medicine.id, cartId);
+      const availableStock = Number.isFinite(stock) ? Math.max(0, stock) : 0;
+      if (
+        requestedStock > getCartStockUsage(currentItem) &&
+        otherReserved + requestedStock > availableStock + 0.000001
+      ) {
+        alert(`Insufficient stock for ${medicine.name}. Available: ${Math.max(0, availableStock - otherReserved).toFixed(3)} stock units.`);
+        return;
+      }
     }
     setCart(prev =>
       prev.map(c => {
@@ -800,6 +873,20 @@ export const POSTab: React.FC<POSTabProps> = ({
   const handleGenerateBill = async () => {
     if (cart.length === 0) {
       alert('Your cart is empty. Please add medicines or lab tests before generating a bill.');
+      return;
+    }
+    const cartMedicineIds = cart
+      .map(item => item.itemId || item.medicineId || item.id)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    const stockConflicts = Array.from(new Set<string>(cartMedicineIds)).filter(id => {
+      const medicine = medicinesById.get(id);
+      if (!medicine || !isStockTrackedMedicine(medicine)) return false;
+      const stock = Number(medicine.stock);
+      return getMedicineStockUsage(cart, id) > (Number.isFinite(stock) ? Math.max(0, stock) : 0) + 0.000001;
+    });
+    if (stockConflicts.length > 0) {
+      const medicine = medicinesById.get(stockConflicts[0]);
+      alert(`${medicine?.name || 'A medicine'} no longer has enough stock for this bill. Update the cart quantity before checkout.`);
       return;
     }
     if (returnOfSaleId && !cart.some(item => item.isReturn)) {
@@ -920,6 +1007,40 @@ export const POSTab: React.FC<POSTabProps> = ({
       paidAmount: Number(effectivePaid.toFixed(2)),
       dueAmount: Number(effectiveDue.toFixed(2)),
     };
+    const newPatientTotalDue = Number(Math.max(
+      0,
+      (dueBillsSummary?.totalOutstanding ?? 0) + effectiveDue - previousDuePaymentTotal
+    ).toFixed(2));
+    const newPatientProfile: PatientRecord | undefined =
+      !returnOfSaleId &&
+      !salePatientId &&
+      (patientName.trim() || phone.trim())
+        ? {
+            id: patientRefForBill || patientIdForBill,
+            name: patientName.trim() || 'Counter Customer',
+            phone: phone.trim() || 'N/A',
+            age: age.trim() || '30',
+            gender,
+            ageGender: formattedAgeGender,
+            addr: address.trim() || 'Local Area',
+            address: address.trim() || 'Local Area',
+            doc: finalDocName,
+            doctor: finalDocName,
+            reason: effectiveDue > 0 ? `Bill #${invNumber} Pending Dues` : 'Regular Counter Purchase',
+            totalDue: newPatientTotalDue,
+            dueAmount: newPatientTotalDue,
+            lastDate: dateStr,
+            lastVisitDate: dateStr,
+            totalVisits: 1,
+            purchaseHistory: [
+              {
+                date: dateStr,
+                items: cart.map(item => `${item.name} (${getBilledQuantity(item)} ${getBilledUnitName(item)})`).join(', '),
+                amount: grandTotal,
+              },
+            ],
+          }
+        : undefined;
 
     if (createSale) {
       if (!setSalesHistoryRaw) {
@@ -933,8 +1054,12 @@ export const POSTab: React.FC<POSTabProps> = ({
           newSaleRecord,
           selectedPreviousDueAllocations.length > 0
             ? { method: previousDuePaymentMethod, allocations: selectedPreviousDueAllocations }
-            : undefined
+            : undefined,
+          newPatientProfile
         );
+        if (newPatientProfile && savedSale.patientProfileCreated) {
+          setPatientsRaw?.(previous => [newPatientProfile, ...previous.filter(patient => patient.id !== newPatientProfile.id)]);
+        }
         if (selectedPreviousDueAllocations.length > 0) {
           invoiceData.previousDuePayments = selectedPreviousDueAllocations.map(allocation => {
             const applied = savedSale.duePayment?.allocations.find(
@@ -1092,7 +1217,12 @@ export const POSTab: React.FC<POSTabProps> = ({
     }
 
     // 5. Update Master Patient Database with visit & purchase history
-    if (!returnOfSaleId && setPatients && (patientName.trim() || phone.trim())) {
+    if (
+      !returnOfSaleId &&
+      setPatients &&
+      (patientName.trim() || phone.trim()) &&
+      (!newPatientProfile || !createSale)
+    ) {
       setPatients(prev => {
         const existingIdx = prev.findIndex(
           p => stripPatientIdPrefix(p.id).toLowerCase() === (patientIdForBill || '').toLowerCase() || (p.phone && p.phone === phone)
@@ -1859,6 +1989,8 @@ export const POSTab: React.FC<POSTabProps> = ({
                       const itemIndex = firstItemIndex + visibleIndex;
                       const isActive = itemIndex === activeItemIndex;
                       const isMed = 'tabsPerStrip' in item && item.tabsPerStrip > 1;
+                      const stockTracked = isStockTrackedMedicine(item);
+                      const outOfStock = stockTracked && (!Number.isFinite(Number(item.stock)) || item.stock <= 0);
                       const isLowStock = item.stock <= 5;
                       const isExpiring = 'expiry' in item && item.expiry <= '2026-12';
 
@@ -1934,7 +2066,9 @@ export const POSTab: React.FC<POSTabProps> = ({
                                   handleAddToCart(item, 'strip', 1);
                                   focusSearchOnItem(itemIndex);
                                 }}
-                                className="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-0.5 cursor-pointer backdrop-blur-sm"
+                                disabled={outOfStock}
+                                title={outOfStock ? 'Out of stock' : 'Add one strip'}
+                                className="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-0.5 cursor-pointer backdrop-blur-sm disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-primary/20"
                               >
                                 <Plus className="w-3 h-3" /> Strip
                               </button>
@@ -1945,7 +2079,9 @@ export const POSTab: React.FC<POSTabProps> = ({
                                     handlePromptLoose(item as Medicine);
                                     focusSearchOnItem(itemIndex);
                                   }}
-                                  className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 px-2 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer backdrop-blur-sm"
+                                    disabled={outOfStock}
+                                    title={outOfStock ? 'Out of stock' : 'Add loose units'}
+                                    className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 px-2 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer backdrop-blur-sm disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-emerald-500/20"
                                 >
                                   + Loose
                                 </button>

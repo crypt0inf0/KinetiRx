@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -51,6 +53,69 @@ func normalizeListFields(in *patientInput) {
 	if in.BloodTests == nil {
 		in.BloodTests = []string{}
 	}
+}
+
+type patientProfileConflictError struct {
+	message string
+}
+
+func (e patientProfileConflictError) Error() string {
+	return e.message
+}
+
+func createPOSPatientProfileInTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	in *patientInput,
+) (models.PatientRecord, bool, error) {
+	if in.ID == "" || strings.TrimSpace(in.Name) == "" {
+		return models.PatientRecord{}, false, errors.New("patient profile requires an ID and name")
+	}
+	normalizeListFields(in)
+	const query = `
+		INSERT INTO patients (id, name, phone, age, gender, age_gender, addr, address, doc, doctor, reason, total_due,
+			due_amount, last_date, last_visit_date, total_visits, purchase_history, blood_tests)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+		ON CONFLICT (id) DO NOTHING
+		RETURNING ` + patientColumns
+	patient, err := scanPatient(tx.QueryRow(ctx, query, in.ID, in.Name, in.Phone, in.Age, in.Gender, in.AgeGender,
+		in.Addr, in.Address, in.Doc, in.Doctor, in.Reason, in.TotalDue, in.DueAmount, in.LastDate, in.LastVisitDate,
+		in.TotalVisits, in.PurchaseHistory, in.BloodTests))
+	if err == nil {
+		return patient, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return models.PatientRecord{}, false, err
+	}
+
+	existing, err := scanPatient(tx.QueryRow(ctx, `SELECT `+patientColumns+` FROM patients WHERE id = $1`, in.ID))
+	if err != nil {
+		return models.PatientRecord{}, false, err
+	}
+	incomingPhone := normalizePatientPhone(in.Phone)
+	existingPhone := normalizePatientPhone(existing.Phone)
+	if incomingPhone != "" &&
+		incomingPhone == existingPhone &&
+		strings.EqualFold(strings.TrimSpace(in.Name), strings.TrimSpace(existing.Name)) {
+		return existing, false, nil
+	}
+	return models.PatientRecord{}, false, patientProfileConflictError{
+		message: "Patient ID is already in use; select the existing patient profile instead",
+	}
+}
+
+func normalizePatientPhone(phone string) string {
+	var digits strings.Builder
+	for _, character := range phone {
+		if character >= '0' && character <= '9' {
+			digits.WriteRune(character)
+		}
+	}
+	value := digits.String()
+	if len(value) == 12 && strings.HasPrefix(value, "91") {
+		return value[2:]
+	}
+	return value
 }
 
 // ListPatients handles GET /api/patients.

@@ -314,10 +314,18 @@ export const salesApi = {
     return request<SalesRecord[]>(`/api/sales${suffix}`);
   },
   get: (id: string) => request<SalesRecord>(`/api/sales/${encodeURIComponent(id)}`),
-  create: (item: SalesRecord, duePayment?: { method: string; allocations: DuePaymentAllocation[] }) =>
+  create: (
+    item: SalesRecord,
+    duePayment?: { method: string; allocations: DuePaymentAllocation[] },
+    patientProfile?: PatientRecord
+  ) =>
     request<SalesRecord>('/api/sales', {
       method: 'POST',
-      body: JSON.stringify({ ...item, ...(duePayment ? { duePayment } : {}) }),
+      body: JSON.stringify({
+        ...item,
+        ...(duePayment ? { duePayment } : {}),
+        ...(patientProfile ? { patientProfile } : {}),
+      }),
     }),
 };
 
