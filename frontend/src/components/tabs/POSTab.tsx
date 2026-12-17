@@ -230,11 +230,14 @@ export const POSTab: React.FC<POSTabProps> = ({
   // POS Filter States
   const [billingMode, setBillingMode] = useState<'med' | 'lab'>('med');
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeItemIndex, setActiveItemIndex] = useState(-1);
   const [doctorGroupFilter, setDoctorGroupFilter] = useState('all');
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const itemListRef = useRef<HTMLDivElement>(null);
   const [itemListScrollTop, setItemListScrollTop] = useState(0);
 
   const resetItemListScroll = () => {
+    setActiveItemIndex(-1);
     setItemListScrollTop(0);
     if (itemListRef.current) itemListRef.current.scrollTop = 0;
   };
@@ -1148,6 +1151,67 @@ export const POSTab: React.FC<POSTabProps> = ({
       })
       .map(({ item }) => item);
   }, [doctorGroupFilter, searchQuery, searchableItems]);
+
+  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (filteredItems.length === 0) return;
+      event.preventDefault();
+
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      const nextIndex =
+        activeItemIndex < 0
+          ? direction > 0 ? 0 : filteredItems.length - 1
+          : Math.min(filteredItems.length - 1, Math.max(0, activeItemIndex + direction));
+      setActiveItemIndex(nextIndex);
+
+      const list = itemListRef.current;
+      if (list) {
+        const rowTop = nextIndex * POS_ITEM_ROW_HEIGHT;
+        const visibleTop = Math.max(0, list.scrollTop - POS_ITEM_LIST_HEADER_HEIGHT);
+        const visibleHeight = Math.max(0, list.clientHeight - POS_ITEM_LIST_HEADER_HEIGHT);
+        if (rowTop < visibleTop) {
+          list.scrollTop = rowTop + POS_ITEM_LIST_HEADER_HEIGHT;
+        } else if (rowTop + POS_ITEM_ROW_HEIGHT > visibleTop + visibleHeight) {
+          list.scrollTop =
+            rowTop + POS_ITEM_LIST_HEADER_HEIGHT - visibleHeight + POS_ITEM_ROW_HEIGHT;
+        }
+      }
+      return;
+    }
+
+    if (event.key === 'Enter' && activeItemIndex >= 0 && activeItemIndex < filteredItems.length) {
+      event.preventDefault();
+      handleAddToCart(filteredItems[activeItemIndex], 'strip', 1);
+    }
+  };
+
+  useEffect(() => {
+    const handlePOSShortcut = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'F2' ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        posView !== 'billing' ||
+        isGeneratingBill ||
+        isBillPreviewOpen ||
+        showCameraScanner ||
+        barcodeTarget
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    };
+
+    window.addEventListener('keydown', handlePOSShortcut);
+    return () => window.removeEventListener('keydown', handlePOSShortcut);
+  }, [barcodeTarget, isBillPreviewOpen, isGeneratingBill, posView, showCameraScanner]);
+
   const itemListContentScrollTop = Math.max(0, itemListScrollTop - POS_ITEM_LIST_HEADER_HEIGHT);
   const firstItemIndex = Math.max(
     0,
@@ -1574,9 +1638,13 @@ export const POSTab: React.FC<POSTabProps> = ({
                 <input
                   type="text"
                   id="pos-search-input"
+                  ref={searchInputRef}
                   value={searchQuery}
                   onChange={e => handleSearchQueryChange(e.target.value)}
-                  placeholder="Search brand, salt..."
+                  onKeyDown={handleSearchKeyDown}
+                  placeholder="Search brand, salt... (F2 · ↑↓ · Enter)"
+                  aria-label="Search medicines and lab tests"
+                  title={`Use Up/Down to select, Enter to add one ${billingMode === 'med' ? 'pack' : 'test'}, or F2 to focus search`}
                   className="w-full pl-9 pr-9 py-2 bg-surface border border-border rounded-xl text-xs text-text placeholder:text-text-muted focus:bg-bg focus:border-primary focus:outline-hidden backdrop-blur-md"
                 />
                 <SearchClearButton value={searchQuery} onClear={() => handleSearchQueryChange('')} />
@@ -1633,6 +1701,7 @@ export const POSTab: React.FC<POSTabProps> = ({
           {/* Items Table */}
           <div
             ref={itemListRef}
+            id="pos-item-list"
             onScroll={event => setItemListScrollTop(event.currentTarget.scrollTop)}
             style={{ maxHeight: POS_ITEM_LIST_MAX_HEIGHT }}
             className="overflow-auto border border-border rounded-2xl bg-surface backdrop-blur-md"
@@ -1669,7 +1738,9 @@ export const POSTab: React.FC<POSTabProps> = ({
                         <td colSpan={5} style={{ height: topSpacerHeight, padding: 0, border: 0 }} />
                       </tr>
                     )}
-                    {visibleItems.map(item => {
+                    {visibleItems.map((item, visibleIndex) => {
+                      const itemIndex = firstItemIndex + visibleIndex;
+                      const isActive = itemIndex === activeItemIndex;
                       const isMed = 'tabsPerStrip' in item && item.tabsPerStrip > 1;
                       const isLowStock = item.stock <= 5;
                       const isExpiring = 'expiry' in item && item.expiry <= '2026-12';
@@ -1677,8 +1748,12 @@ export const POSTab: React.FC<POSTabProps> = ({
                       return (
                         <tr
                           key={item.id}
+                          id={`pos-item-row-${itemIndex}`}
+                          aria-selected={isActive}
                           style={{ height: POS_ITEM_ROW_HEIGHT }}
-                          className="hover:bg-surface transition text-text"
+                          className={`transition text-text ${
+                            isActive ? 'bg-primary/10 ring-2 ring-inset ring-primary/60' : 'hover:bg-surface'
+                          }`}
                         >
                           <td className="p-3">
                             <span className="font-bold text-text block truncate" title={item.name}>
