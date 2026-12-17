@@ -167,10 +167,15 @@ bash packaging/windows/build.sh
 
 The build downloads the pinned PostgreSQL 16 Windows x64 binaries and verifies
 their SHA-256 checksum, then builds the frontend and Windows backend before
-packaging them with NSIS. Run the resulting installer on 64-bit Windows 10 or
-later as an administrator. Open KinetiRx from the Start Menu; first-time use
-prompts you to create the administrator account. The application is available
-at `http://127.0.0.1:3080` on that computer only.
+packaging them with NSIS. PostgreSQL requires the Microsoft Visual C++
+2015-2022 Redistributable (x64), which must be installed separately if it is
+not already present. Download it from
+[Microsoft](https://aka.ms/vc14/vc_redist.x64.exe). The installer checks for
+this prerequisite and reports a clear error if it is missing. Run the
+resulting installer on 64-bit Windows 10 or later as an administrator. Open
+KinetiRx from the Start Menu; first-time use prompts you to create the
+administrator account. The application is available at
+`http://127.0.0.1:3080` on that computer only.
 
 ## Self-hosting on CasaOS / ZimaOS
 

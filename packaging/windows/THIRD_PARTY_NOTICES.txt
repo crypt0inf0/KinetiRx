@@ -23,3 +23,8 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 
 Source binaries and checksums:
 https://www.enterprisedb.com/download-postgresql-binaries
+
+The installer also bundles Microsoft's Visual C++ runtime DLLs, sourced from
+the EnterpriseDB PostgreSQL binary archive. They are distributed under the
+Microsoft Visual C++ Redistributable license:
+https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution

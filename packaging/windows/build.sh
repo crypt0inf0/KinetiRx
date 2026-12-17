@@ -49,6 +49,15 @@ for directory in bin lib share; do
   cp -a "$PG_ROOT/$directory" "$PAYLOAD/postgres/"
 done
 
+for runtime in vcruntime140.dll vcruntime140_1.dll; do
+  runtime_path="$PG_ROOT/pgAdmin 4/python/$runtime"
+  if [[ ! -f "$runtime_path" ]]; then
+    printf 'PostgreSQL archive is missing the required Microsoft runtime: %s\n' "$runtime" >&2
+    exit 1
+  fi
+  cp "$runtime_path" "$PAYLOAD/postgres/bin/"
+done
+
 cd "$REPO_ROOT/frontend"
 npm ci
 VITE_API_URL="" npm run build

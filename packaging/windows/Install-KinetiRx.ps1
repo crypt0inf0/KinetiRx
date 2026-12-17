@@ -116,6 +116,9 @@ try {
     foreach ($requiredPath in @($initdb, $pgCtl, $psql, $pgIsReady, $serverExe, (Join-Path $webDir 'index.html'), $migrationsDir)) {
         if (!(Test-Path $requiredPath)) { throw "Required KinetiRx file is missing: $requiredPath" }
     }
+    if (!(Test-Path (Join-Path $env:WINDIR 'System32\MSVCP140.dll'))) {
+        throw 'PostgreSQL requires the Microsoft Visual C++ 2015-2022 Redistributable (x64). Install it from https://aka.ms/vc14/vc_redist.x64.exe, then rerun the installer.'
+    }
 
     $secrets = $null
     if (!(Test-Path $configPath)) {
