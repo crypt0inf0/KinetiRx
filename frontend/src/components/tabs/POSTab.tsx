@@ -387,8 +387,8 @@ export const POSTab: React.FC<POSTabProps> = ({
   // finalized. Deliberately does NOT touch the server: patient_id_seq only
   // gets consumed once, in reserveConfirmedPatientId below, right before a
   // genuinely new patient is actually saved.
-  const refreshLocalPatientIdGuess = () => {
-    const guess = getNextSequentialPatientId(allKnownPatients);
+  const refreshLocalPatientIdGuess = (additionalPatients: PatientRecord[] = []) => {
+    const guess = getNextSequentialPatientId([...allKnownPatients, ...additionalPatients]);
     setPatientId(guess);
     autoFilledPatientIdRef.current = guess;
   };
@@ -441,7 +441,7 @@ export const POSTab: React.FC<POSTabProps> = ({
 
   // Clears the active draft after checkout and prepares it for the next
   // customer without changing the other open bill drafts.
-  const resetBillingFields = () => {
+  const resetBillingFields = (additionalPatients: PatientRecord[] = []) => {
     setCart([]);
     setPhone('');
     setPatientName('');
@@ -455,7 +455,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     setDiscountPercent(0);
     setReturnOfSaleId('');
     setReturnOfInvoiceNo('');
-    refreshLocalPatientIdGuess();
+    refreshLocalPatientIdGuess(additionalPatients);
   };
 
   const captureActiveBill = (): POSBillDraft => ({
@@ -1014,7 +1014,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     const newPatientProfile: PatientRecord | undefined =
       !returnOfSaleId &&
       !salePatientId &&
-      (patientName.trim() || phone.trim())
+      (patientName.trim() || phone.trim() || !alreadyKnownPatient)
         ? {
             id: patientRefForBill || patientIdForBill,
             name: patientName.trim() || 'Counter Customer',
@@ -1220,7 +1220,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     if (
       !returnOfSaleId &&
       setPatients &&
-      (patientName.trim() || phone.trim()) &&
+      (patientName.trim() || phone.trim() || newPatientProfile) &&
       (!newPatientProfile || !createSale)
     ) {
       setPatients(prev => {
@@ -1301,7 +1301,7 @@ export const POSTab: React.FC<POSTabProps> = ({
 
     // The completed bill is captured above, so this draft can reset for the
     // next customer without affecting the other open bills.
-    resetBillingFields();
+    resetBillingFields(newPatientProfile ? [newPatientProfile] : []);
   };
 
   // Instant WhatsApp Bill Share
