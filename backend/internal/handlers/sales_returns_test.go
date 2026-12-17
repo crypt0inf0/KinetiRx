@@ -143,6 +143,24 @@ func TestValidateDuePaymentRequiresExplicitValidAllocations(t *testing.T) {
 			},
 		},
 		{
+			name: "invoice round-off down",
+			input: &duePaymentInput{
+				Method: "Cash",
+				Allocations: []duePaymentAllocationInput{
+					{Kind: "invoice", InvoiceID: "due-1", Amount: 100, RoundOffAmount: -0.25},
+				},
+			},
+		},
+		{
+			name: "invoice round-off up",
+			input: &duePaymentInput{
+				Method: "Cash",
+				Allocations: []duePaymentAllocationInput{
+					{Kind: "invoice", InvoiceID: "due-1", Amount: 101, RoundOffAmount: 0.25},
+				},
+			},
+		},
+		{
 			name: "duplicate invoice",
 			input: &duePaymentInput{
 				Method: "Cash",
@@ -159,6 +177,26 @@ func TestValidateDuePaymentRequiresExplicitValidAllocations(t *testing.T) {
 				Method: "Cash",
 				Allocations: []duePaymentAllocationInput{
 					{Kind: "legacy", Amount: 1.005},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "round-off does not match nearest whole amount",
+			input: &duePaymentInput{
+				Method: "Cash",
+				Allocations: []duePaymentAllocationInput{
+					{Kind: "invoice", InvoiceID: "due-1", Amount: 100.5, RoundOffAmount: 0.25},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "legacy balance rejects round-off",
+			input: &duePaymentInput{
+				Method: "Cash",
+				Allocations: []duePaymentAllocationInput{
+					{Kind: "legacy", Amount: 100, RoundOffAmount: -0.25},
 				},
 			},
 			wantErr: true,

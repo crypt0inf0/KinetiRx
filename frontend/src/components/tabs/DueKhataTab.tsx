@@ -26,7 +26,7 @@ import {
   formatWhatsAppPhone,
   salesRecordToInvoicePrintData,
 } from '../../utils/exportCsv';
-import { getCurrencySymbol } from '../../utils/currency';
+import { getCurrencySymbol, roundCurrencyAmountToWholeUnit } from '../../utils/currency';
 import { getTodayISODate } from '../../utils/dateUtils';
 import { SearchClearButton } from '../SearchClearButton';
 import { useVirtualizedRows } from '../../hooks/useVirtualizedRows';
@@ -61,6 +61,7 @@ interface DuePaymentBill {
   invoice: DueInvoiceSummary;
   billNo: string;
   amountPaid: number;
+  roundOffAmount: number;
   balanceBeforePayment: number;
   remainingDue: number;
   paymentMethod: string;
@@ -172,10 +173,14 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
     }
 
     const allocations: DuePaymentAllocation[] = selectedIds.map(id => {
-      const amount = selectedAmounts[id];
+      const rawAmount = Number(selectedAmounts[id].toFixed(2));
       return id === 'legacy'
-        ? { kind: 'legacy', amount: Number(amount.toFixed(2)) }
-        : { kind: 'invoice', invoiceId: id, amount: Number(amount.toFixed(2)) };
+        ? { kind: 'legacy', amount: rawAmount }
+        : {
+          kind: 'invoice',
+          invoiceId: id,
+          ...roundCurrencyAmountToWholeUnit(rawAmount, invoiceConfig?.currency),
+        };
     });
     if (allocations.length > 100) {
       setInvoiceDialog(current =>
@@ -190,7 +195,11 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
       const maximum = allocation.kind === 'legacy'
         ? summary.legacyBalance
         : summary.invoices.find(invoice => invoice.id === allocation.invoiceId)?.remainingAmount ?? 0;
-      return !Number.isFinite(allocation.amount) || allocation.amount <= 0 || allocation.amount > maximum + 0.005;
+      const balanceReduction = allocation.amount - (allocation.roundOffAmount || 0);
+      return !Number.isFinite(allocation.amount) ||
+        allocation.amount <= 0 ||
+        balanceReduction <= 0 ||
+        balanceReduction > maximum + 0.005;
     });
     if (invalidAllocation) {
       setInvoiceDialog(current =>
@@ -243,10 +252,12 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
       const invoiceAllocations = new Map<string, number>();
       const invoicePaymentBillNumbers = new Map<string, string>();
       const invoicePaymentAmounts = new Map<string, number>();
+      const invoicePaymentRoundOffAmounts = new Map<string, number>();
       result.allocations.forEach(allocation => {
         if (allocation.kind === 'invoice' && allocation.invoiceId) {
           invoiceAllocations.set(allocation.invoiceId, allocation.remainingAmount);
           invoicePaymentAmounts.set(allocation.invoiceId, allocation.amount);
+          invoicePaymentRoundOffAmounts.set(allocation.invoiceId, allocation.roundOffAmount || 0);
           if (allocation.billNo) invoicePaymentBillNumbers.set(allocation.invoiceId, allocation.billNo);
         }
       });
@@ -260,6 +271,8 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
               ...invoice,
               latestPaymentBillNo: invoicePaymentBillNumbers.get(invoice.id) || invoice.latestPaymentBillNo,
               latestPaymentAmount: invoicePaymentAmounts.get(invoice.id) ?? invoice.latestPaymentAmount,
+              latestPaymentRoundOffAmount: invoicePaymentRoundOffAmounts.get(invoice.id) ??
+                invoice.latestPaymentRoundOffAmount,
               latestPaymentMethod: invoicePaymentAmounts.has(invoice.id)
                 ? paymentMethod
                 : invoice.latestPaymentMethod,
@@ -283,6 +296,7 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
           invoice,
           billNo: allocation.billNo,
           amountPaid: allocation.amount,
+          roundOffAmount: allocation.roundOffAmount || 0,
           balanceBeforePayment: invoice.remainingAmount,
           remainingDue: allocation.remainingAmount,
           paymentMethod,
@@ -352,8 +366,10 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
       printData.paymentReceipt = {
         originalInvoiceNo: invoice.invoiceNo,
         originalInvoiceTotal: invoice.invoiceTotal,
-        balanceBeforePayment: invoice.remainingAmount + invoice.latestPaymentAmount,
+        balanceBeforePayment: invoice.remainingAmount +
+          invoice.latestPaymentAmount - (invoice.latestPaymentRoundOffAmount || 0),
         amountPaid: invoice.latestPaymentAmount,
+        roundOffAmount: invoice.latestPaymentRoundOffAmount || 0,
         remainingDue: invoice.remainingAmount,
         paymentMethod,
       };
@@ -384,6 +400,7 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
         originalInvoiceTotal: bill.invoice.invoiceTotal,
         balanceBeforePayment: bill.balanceBeforePayment,
         amountPaid: bill.amountPaid,
+        roundOffAmount: bill.roundOffAmount,
         remainingDue: bill.remainingDue,
         paymentMethod: bill.paymentMethod,
       },
@@ -416,7 +433,21 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
 
   const selectedDueTotal = invoiceDialog
     ? Object.keys(invoiceDialog.selectedAmounts)
-      .reduce((sum, id) => sum + invoiceDialog.selectedAmounts[id], 0)
+      .reduce((sum, id) => {
+        const amount = invoiceDialog.selectedAmounts[id];
+        return sum + (id === 'legacy'
+          ? amount
+          : roundCurrencyAmountToWholeUnit(amount, invoiceConfig?.currency).amount);
+      }, 0)
+    : 0;
+  const selectedDueRoundOffTotal = invoiceDialog
+    ? Object.keys(invoiceDialog.selectedAmounts)
+      .reduce((sum, id) => sum + (id === 'legacy'
+        ? 0
+        : roundCurrencyAmountToWholeUnit(
+          invoiceDialog.selectedAmounts[id],
+          invoiceConfig?.currency
+        ).roundOffAmount), 0)
     : 0;
   const allInvoicesSelected = Boolean(
     invoiceDialog?.summary?.invoices.length &&
@@ -681,7 +712,7 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
                       <th className="p-2.5">Date</th>
                       <th className="p-2.5">Medicines</th>
                       <th className="p-2.5 text-right">Remaining Due</th>
-                      {invoiceDialog.collectMode && <th className="p-2.5 text-right">Collect Amount</th>}
+                      {invoiceDialog.collectMode && <th className="p-2.5 text-right">Amount Before Round-Off</th>}
                       <th className="p-2.5 text-center">View / Print</th>
                     </tr>
                   </thead>
@@ -716,7 +747,7 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
                         {invoiceDialog.collectMode && (
                           <td className="p-2.5">
                             <input
-                              aria-label={`Amount to collect for invoice ${invoice.invoiceNo}`}
+                              aria-label={`Amount before round-off for invoice ${invoice.invoiceNo}`}
                               type="number"
                               min="0.01"
                               max={invoice.remainingAmount}
@@ -733,6 +764,20 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
                               }}
                               className="w-24 rounded-lg border border-border bg-surface px-2 py-1.5 text-right font-mono text-text disabled:opacity-50"
                             />
+                            {invoiceDialog.selectedAmounts[invoice.id] !== undefined && (() => {
+                              const roundedPayment = roundCurrencyAmountToWholeUnit(
+                                invoiceDialog.selectedAmounts[invoice.id],
+                                invoiceConfig?.currency
+                              );
+                              return (
+                                <div className="mt-1 text-right text-[9px] text-text-muted">
+                                  Collect {currencySymbol}{roundedPayment.amount.toFixed(2)}
+                                  {Math.abs(roundedPayment.roundOffAmount) > 0.005
+                                    ? ` · Round Off ${roundedPayment.roundOffAmount > 0 ? '+' : ''}${currencySymbol}${roundedPayment.roundOffAmount.toFixed(2)}`
+                                    : ''}
+                                </div>
+                              );
+                            })()}
                           </td>
                         )}
                         <td className="p-2.5 text-center">
@@ -790,6 +835,11 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
                 <span className="font-semibold">
                   Selected total:
                   <span className="ml-2 font-mono">{currencySymbol} {selectedDueTotal.toFixed(2)}</span>
+                  {Math.abs(selectedDueRoundOffTotal) > 0.005 && (
+                    <span className="ml-2 text-text-muted">
+                      Round Off {selectedDueRoundOffTotal > 0 ? '+' : ''}{currencySymbol}{selectedDueRoundOffTotal.toFixed(2)}
+                    </span>
+                  )}
                 </span>
                 <button
                   type="button"

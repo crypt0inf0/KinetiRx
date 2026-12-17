@@ -150,6 +150,7 @@ type DuePaymentAllocationResult struct {
 	InvoiceID       string  `json:"invoiceId,omitempty"`
 	BillNo          string  `json:"billNo,omitempty"`
 	Amount          float64 `json:"amount"`
+	RoundOffAmount  float64 `json:"roundOffAmount,omitempty"`
 	RemainingAmount float64 `json:"remainingAmount"`
 }
 

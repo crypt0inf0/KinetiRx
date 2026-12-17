@@ -19,9 +19,10 @@ import (
 )
 
 type duePaymentAllocationInput struct {
-	Kind      string  `json:"kind" binding:"required"`
-	InvoiceID string  `json:"invoiceId"`
-	Amount    float64 `json:"amount" binding:"required"`
+	Kind           string  `json:"kind" binding:"required"`
+	InvoiceID      string  `json:"invoiceId"`
+	Amount         float64 `json:"amount" binding:"required"`
+	RoundOffAmount float64 `json:"roundOffAmount"`
 }
 
 type duePaymentInput struct {
@@ -30,19 +31,20 @@ type duePaymentInput struct {
 }
 
 type dueInvoiceSummary struct {
-	ID                  string                   `json:"id"`
-	InvoiceNo           string                   `json:"invoiceNo"`
-	Date                string                   `json:"date"`
-	OriginalAmount      float64                  `json:"originalAmount"`
-	InvoiceTotal        float64                  `json:"invoiceTotal"`
-	Subtotal            float64                  `json:"subtotal"`
-	DiscountAmount      float64                  `json:"discountAmount"`
-	DiscountPercent     float64                  `json:"discountPercent"`
-	RemainingAmount     float64                  `json:"remainingAmount"`
-	LatestPaymentBillNo string                   `json:"latestPaymentBillNo,omitempty"`
-	LatestPaymentAmount float64                  `json:"latestPaymentAmount,omitempty"`
-	LatestPaymentMethod string                   `json:"latestPaymentMethod,omitempty"`
-	Items               []models.SalesItemDetail `json:"items"`
+	ID                          string                   `json:"id"`
+	InvoiceNo                   string                   `json:"invoiceNo"`
+	Date                        string                   `json:"date"`
+	OriginalAmount              float64                  `json:"originalAmount"`
+	InvoiceTotal                float64                  `json:"invoiceTotal"`
+	Subtotal                    float64                  `json:"subtotal"`
+	DiscountAmount              float64                  `json:"discountAmount"`
+	DiscountPercent             float64                  `json:"discountPercent"`
+	RemainingAmount             float64                  `json:"remainingAmount"`
+	LatestPaymentBillNo         string                   `json:"latestPaymentBillNo,omitempty"`
+	LatestPaymentAmount         float64                  `json:"latestPaymentAmount,omitempty"`
+	LatestPaymentRoundOffAmount float64                  `json:"latestPaymentRoundOffAmount,omitempty"`
+	LatestPaymentMethod         string                   `json:"latestPaymentMethod,omitempty"`
+	Items                       []models.SalesItemDetail `json:"items"`
 }
 
 type dueBillsSummary struct {
@@ -99,6 +101,16 @@ func validateDuePayment(payment *duePaymentInput) error {
 			math.Abs(roundCurrency(allocation.Amount)-allocation.Amount) > 0.000001 {
 			return errors.New("allocation amounts must be positive and limited to two decimal places")
 		}
+		if math.Abs(roundCurrency(allocation.RoundOffAmount)-allocation.RoundOffAmount) > 0.000001 ||
+			math.Abs(allocation.RoundOffAmount) > 0.500001 {
+			return errors.New("round-off amounts must be limited to two decimal places and no more than 0.50")
+		}
+		if math.Abs(allocation.RoundOffAmount) > 0.000001 {
+			rawAmount := roundCurrency(allocation.Amount - allocation.RoundOffAmount)
+			if rawAmount <= 0 || math.Abs(math.Round(rawAmount)-allocation.Amount) > 0.000001 {
+				return errors.New("round-off amount must match the nearest whole-unit allocation")
+			}
+		}
 		total = roundCurrency(total + allocation.Amount)
 		if total > 999999999999.99 {
 			return errors.New("total payment exceeds the supported amount")
@@ -113,6 +125,9 @@ func validateDuePayment(payment *duePaymentInput) error {
 			}
 			seenInvoices[allocation.InvoiceID] = struct{}{}
 		case "legacy":
+			if math.Abs(allocation.RoundOffAmount) > 0.000001 {
+				return errors.New("round-off is only supported for invoice allocations")
+			}
 			legacyCount++
 			if legacyCount > 1 || allocation.InvoiceID != "" {
 				return errors.New("the unallocated legacy balance can only be selected once")
@@ -148,13 +163,14 @@ func (d *Deps) ListDueBills(c *gin.Context) {
 			s.items_detail,
 			COALESCE(latest_payment.bill_no, ''),
 			COALESCE(latest_payment.amount, 0),
+			COALESCE(latest_payment.round_off_amount, 0),
 			COALESCE(latest_payment.method, ''),
-			i.original_amount - COALESCE(SUM(a.amount), 0) AS remaining_amount
+			i.original_amount - COALESCE(SUM(a.amount), 0) + COALESCE(SUM(a.round_off_amount), 0) AS remaining_amount
 		FROM due_invoices i
 		JOIN sales_history s ON s.id = i.sale_id
 		LEFT JOIN due_payment_allocations a ON a.due_invoice_id = i.id
 		LEFT JOIN LATERAL (
-			SELECT allocation.bill_no, allocation.amount, payment.method
+			SELECT allocation.bill_no, allocation.amount, allocation.round_off_amount, payment.method
 			FROM due_payment_allocations allocation
 			JOIN due_payments payment ON payment.id = allocation.payment_id
 			WHERE allocation.due_invoice_id = i.id
@@ -162,8 +178,9 @@ func (d *Deps) ListDueBills(c *gin.Context) {
 			LIMIT 1
 		) latest_payment ON TRUE
 		WHERE i.patient_ref = $1
-		GROUP BY i.id, s.id, latest_payment.bill_no, latest_payment.amount, latest_payment.method
-		HAVING i.original_amount - COALESCE(SUM(a.amount), 0) > 0
+		GROUP BY i.id, s.id, latest_payment.bill_no, latest_payment.amount,
+			latest_payment.round_off_amount, latest_payment.method
+		HAVING i.original_amount - COALESCE(SUM(a.amount), 0) + COALESCE(SUM(a.round_off_amount), 0) > 0
 		ORDER BY i.invoice_date ASC, i.created_at ASC, i.id ASC
 	`, patientRef)
 	if err != nil {
@@ -178,7 +195,7 @@ func (d *Deps) ListDueBills(c *gin.Context) {
 			&invoice.ID, &invoice.InvoiceNo, &invoice.Date, &invoice.OriginalAmount,
 			&invoice.InvoiceTotal, &invoice.Subtotal, &invoice.DiscountAmount, &invoice.DiscountPercent,
 			&detailsJSON, &invoice.LatestPaymentBillNo, &invoice.LatestPaymentAmount,
-			&invoice.LatestPaymentMethod, &invoice.RemainingAmount,
+			&invoice.LatestPaymentRoundOffAmount, &invoice.LatestPaymentMethod, &invoice.RemainingAmount,
 		); err != nil {
 			httpx.Internal(c, "Failed to read due invoice")
 			return
@@ -297,11 +314,12 @@ func applyDuePayment(
 		return models.DuePaymentReceipt{}, err
 	}
 	type validatedAllocation struct {
-		kind          string
-		invoiceID     string
-		installmentNo int64
-		billNo        string
-		amount        float64
+		kind           string
+		invoiceID      string
+		installmentNo  int64
+		billNo         string
+		amount         float64
+		roundOffAmount float64
 	}
 	validated := make([]validatedAllocation, 0, len(allocations))
 	total := 0.0
@@ -342,14 +360,18 @@ func applyDuePayment(
 			if err != nil {
 				return models.DuePaymentReceipt{}, fmt.Errorf("failed to lock selected invoice: %w", err)
 			}
-			var alreadyPaid float64
+			var amountPaid float64
+			var roundOffTotal float64
 			if err := tx.QueryRow(ctx,
-				`SELECT COALESCE(SUM(amount), 0) FROM due_payment_allocations WHERE due_invoice_id = $1`,
+				`SELECT COALESCE(SUM(amount), 0), COALESCE(SUM(round_off_amount), 0)
+				 FROM due_payment_allocations WHERE due_invoice_id = $1`,
 				allocation.InvoiceID,
-			).Scan(&alreadyPaid); err != nil {
+			).Scan(&amountPaid, &roundOffTotal); err != nil {
 				return models.DuePaymentReceipt{}, fmt.Errorf("failed to load invoice payments: %w", err)
 			}
-			if allocation.Amount > originalAmount-alreadyPaid+0.005 {
+			remainingAmount := roundCurrency(originalAmount - amountPaid + roundOffTotal)
+			balanceReduction := roundCurrency(allocation.Amount - allocation.RoundOffAmount)
+			if balanceReduction > remainingAmount+0.005 {
 				return models.DuePaymentReceipt{}, duePaymentConflict("payment exceeds the selected invoice's remaining balance")
 			}
 			var installmentNo int64
@@ -364,7 +386,8 @@ func applyDuePayment(
 			}
 			validated = append(validated, validatedAllocation{
 				kind: allocation.Kind, invoiceID: allocation.InvoiceID, amount: allocation.Amount,
-				installmentNo: installmentNo, billNo: formatDuePaymentBillNo(invoiceNo, installmentNo),
+				roundOffAmount: allocation.RoundOffAmount,
+				installmentNo:  installmentNo, billNo: formatDuePaymentBillNo(invoiceNo, installmentNo),
 			})
 			total = roundCurrency(total + allocation.Amount)
 			continue
@@ -400,9 +423,11 @@ func applyDuePayment(
 			continue
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO due_payment_allocations (payment_id, due_invoice_id, amount, installment_no, bill_no)
-			VALUES ($1, $2, $3, $4, $5)
-		`, paymentID, allocation.invoiceID, allocation.amount, allocation.installmentNo, allocation.billNo); err != nil {
+			INSERT INTO due_payment_allocations
+				(payment_id, due_invoice_id, amount, round_off_amount, installment_no, bill_no)
+			VALUES ($1, $2, $3, $4, $5, $6)
+		`, paymentID, allocation.invoiceID, allocation.amount, allocation.roundOffAmount,
+			allocation.installmentNo, allocation.billNo); err != nil {
 			return models.DuePaymentReceipt{}, fmt.Errorf("failed to record invoice payment allocation: %w", err)
 		}
 	}
@@ -411,7 +436,7 @@ func applyDuePayment(
 	for _, allocation := range validated {
 		result := models.DuePaymentAllocationResult{
 			Kind: allocation.kind, InvoiceID: allocation.invoiceID, BillNo: allocation.billNo,
-			Amount: allocation.amount,
+			Amount: allocation.amount, RoundOffAmount: allocation.roundOffAmount,
 		}
 		if allocation.kind == "legacy" {
 			if err := tx.QueryRow(ctx,
@@ -422,7 +447,7 @@ func applyDuePayment(
 			}
 		} else {
 			if err := tx.QueryRow(ctx, `
-				SELECT i.original_amount - COALESCE(SUM(a.amount), 0)
+				SELECT i.original_amount - COALESCE(SUM(a.amount), 0) + COALESCE(SUM(a.round_off_amount), 0)
 				FROM due_invoices i
 				LEFT JOIN due_payment_allocations a ON a.due_invoice_id = i.id
 				WHERE i.id = $1
@@ -470,10 +495,10 @@ func outstandingDueBalance(ctx context.Context, tx pgx.Tx, patientRef string) (f
 	}
 	var invoiceBalance float64
 	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(i.original_amount - COALESCE(a.paid, 0)), 0)
+		SELECT COALESCE(SUM(i.original_amount - COALESCE(a.paid, 0) + COALESCE(a.round_off, 0)), 0)
 		FROM due_invoices i
 		LEFT JOIN (
-			SELECT due_invoice_id, SUM(amount) AS paid
+			SELECT due_invoice_id, SUM(amount) AS paid, SUM(round_off_amount) AS round_off
 			FROM due_payment_allocations
 			WHERE due_invoice_id IS NOT NULL
 			GROUP BY due_invoice_id

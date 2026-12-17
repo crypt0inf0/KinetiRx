@@ -45,7 +45,7 @@ import { formatExpiryMonthYear, getTodayISODate } from '../../utils/dateUtils';
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { CameraScannerModal } from '../modals/CameraScannerModal';
 import { BarcodeModal } from '../modals/BarcodeModal';
-import { getCurrencySymbol } from '../../utils/currency';
+import { getCurrencySymbol, roundCurrencyAmountToWholeUnit } from '../../utils/currency';
 import { SearchClearButton } from '../SearchClearButton';
 import { POSReturnsPanel } from './POSReturnsPanel';
 import { formatInvoiceItemRate, resolveInvoiceHeading, resolveInvoiceTerms, resolveWhatsAppGroupLink } from '../../utils/receiptPrint';
@@ -823,7 +823,12 @@ export const POSTab: React.FC<POSTabProps> = ({
       : sum + Number((Number(item.price ?? item.mrp ?? 0) * Number(item.qty ?? item.quantity ?? 1)).toFixed(2)), 0)
     : subtotal;
   const discountAmount = Number(((discountBase * safeDiscountPercent) / 100).toFixed(2));
-  const grandTotal = Number((subtotal - discountAmount).toFixed(2));
+  const unroundedGrandTotal = Number((subtotal - discountAmount).toFixed(2));
+  const roundedSaleTotal = returnOfSaleId
+    ? { amount: unroundedGrandTotal, roundOffAmount: 0 }
+    : roundCurrencyAmountToWholeUnit(unroundedGrandTotal, invoiceConfig.currency);
+  const grandTotal = roundedSaleTotal.amount;
+  const roundOffAmount = roundedSaleTotal.roundOffAmount;
 
   // Effective Paid & Due calculation
   const isRefundTotal = grandTotal < -0.005;
@@ -842,14 +847,26 @@ export const POSTab: React.FC<POSTabProps> = ({
   const selectedPreviousDueAllocations: DuePaymentAllocation[] = Object.keys(selectedPreviousDueAmounts)
     .filter(id => selectedPreviousDueAmounts[id] > 0)
     .map(id => {
-      const amount = selectedPreviousDueAmounts[id];
-      return id === 'legacy'
-        ? { kind: 'legacy', amount: Number(amount.toFixed(2)) }
-        : { kind: 'invoice', invoiceId: id, amount: Number(amount.toFixed(2)) };
+      const rawAmount = Number(selectedPreviousDueAmounts[id].toFixed(2));
+      if (id === 'legacy') return { kind: 'legacy', amount: rawAmount };
+      return {
+        kind: 'invoice',
+        invoiceId: id,
+        ...roundCurrencyAmountToWholeUnit(rawAmount, invoiceConfig.currency),
+      };
     });
   const previousDuePaymentTotal = Number(
     selectedPreviousDueAllocations.reduce((sum, allocation) => sum + allocation.amount, 0).toFixed(2)
   );
+  const previousDueBalanceReduction = Number(
+    selectedPreviousDueAllocations
+      .reduce((sum, allocation) => sum + allocation.amount - (allocation.roundOffAmount || 0), 0)
+      .toFixed(2)
+  );
+  const previousDueRoundOffTotal = Number(
+    selectedPreviousDueAllocations.reduce((sum, allocation) => sum + (allocation.roundOffAmount || 0), 0).toFixed(2)
+  );
+  const checkoutCollectionTotal = Number((Math.abs(effectivePaid) + previousDuePaymentTotal).toFixed(2));
 
   const handlePayModeChange = (mode: string) => {
     setPayMode(mode);
@@ -974,6 +991,7 @@ export const POSTab: React.FC<POSTabProps> = ({
       discountAmount,
       discountPercent: safeDiscountPercent,
       grandTotal: Number(grandTotal.toFixed(2)),
+      roundOffAmount,
       paidAmount: Number(effectivePaid.toFixed(2)),
       dueAmount: Number(effectiveDue.toFixed(2)),
       paymentMode: finalPayMode,
@@ -1010,7 +1028,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     };
     const newPatientTotalDue = Number(Math.max(
       0,
-      (dueBillsSummary?.totalOutstanding ?? 0) + effectiveDue - previousDuePaymentTotal
+      (dueBillsSummary?.totalOutstanding ?? 0) + effectiveDue - previousDueBalanceReduction
     ).toFixed(2));
     const newPatientProfile: PatientRecord | undefined =
       !returnOfSaleId &&
@@ -1096,8 +1114,14 @@ export const POSTab: React.FC<POSTabProps> = ({
               originalDueAmount: invoice?.originalAmount ??
                 dueBillsSummary?.legacyBalance ?? allocation.amount,
               amountPaid: applied?.amount ?? allocation.amount,
+              roundOffAmount: applied?.roundOffAmount ?? allocation.roundOffAmount ?? 0,
               remainingAmount: applied?.remainingAmount ??
-                Math.max(0, (invoice?.remainingAmount ?? dueBillsSummary?.legacyBalance ?? 0) - allocation.amount),
+                Math.max(
+                  0,
+                  (invoice?.remainingAmount ?? dueBillsSummary?.legacyBalance ?? 0) -
+                    allocation.amount +
+                    (applied?.roundOffAmount ?? allocation.roundOffAmount ?? 0)
+                ),
             };
           });
         }
@@ -1182,7 +1206,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     }
 
     // Keep the aggregate Due-Khata row in step with the invoice-level ledger.
-    const dueBalanceChange = Number((effectiveDue - previousDuePaymentTotal).toFixed(2));
+    const dueBalanceChange = Number((effectiveDue - previousDueBalanceReduction).toFixed(2));
     const updatePatientsDue = createSale ? setPatientsDueRaw : setPatientsDue;
     if (Math.abs(dueBalanceChange) > 0.005 && updatePatientsDue) {
       updatePatientsDue(prev => {
@@ -1340,7 +1364,10 @@ export const POSTab: React.FC<POSTabProps> = ({
     const invoiceTerms = resolveInvoiceTerms(invoiceConfig);
     const waGroupLink = resolveWhatsAppGroupLink(invoiceConfig);
     const paymentLabel = isRefundTotal ? 'REFUNDED' : 'PAID';
-    const msg = `${messageTitle ? `*${messageTitle}*\n` : ''}*${invoiceConfig.name}*\n${invoiceConfig.addr}\nPh: ${invoiceConfig.phone}\n${invoiceConfig.dl ? `DL: ${invoiceConfig.dl}\n` : ''}${invoiceConfig.gst ? `GSTIN: ${invoiceConfig.gst}\n` : ''}${returnOfSaleId ? `\n*Original invoice:* ${returnOfInvoiceNo}\n` : '\n'}----------------------------------\n*Patient:* ${patientName || 'Customer'} (ID: ${formatPatientId(patientId)})\n*Doctor:* ${docSelect === 'CUSTOM' ? customDoc : docSelect}\n*Date:* ${new Date().toISOString().slice(0, 10)}\n----------------------------------\n*ITEMS:*\n${itemsSummary}\n----------------------------------\n*Sub-Total:* ${currencySymbol}${subtotal.toFixed(2)}\n*Discount:* -${currencySymbol}${discountAmount.toFixed(2)}\n*${totalLabel}:* ${currencySymbol}${Math.abs(grandTotal).toFixed(2)}\n*${paymentLabel} (${resolvedPayMode}):* ${currencySymbol}${Math.abs(effectivePaid).toFixed(2)}\n${Math.abs(effectiveDue) > 0.005 ? `*${balanceLabel}:* ${currencySymbol}${Math.abs(effectiveDue).toFixed(2)}\n` : ''}\n${invoiceTerms ? `${invoiceTerms}\n\n` : ''}${waGroupLink ? `Join WhatsApp Updates: ${waGroupLink}\n` : ''}_Thank you for choosing ${invoiceConfig.name}!_`;
+    const roundOffSummary = Math.abs(roundOffAmount) > 0.005
+      ? `*Round Off:* ${roundOffAmount > 0 ? '+' : ''}${currencySymbol}${roundOffAmount.toFixed(2)}\n`
+      : '';
+    const msg = `${messageTitle ? `*${messageTitle}*\n` : ''}*${invoiceConfig.name}*\n${invoiceConfig.addr}\nPh: ${invoiceConfig.phone}\n${invoiceConfig.dl ? `DL: ${invoiceConfig.dl}\n` : ''}${invoiceConfig.gst ? `GSTIN: ${invoiceConfig.gst}\n` : ''}${returnOfSaleId ? `\n*Original invoice:* ${returnOfInvoiceNo}\n` : '\n'}----------------------------------\n*Patient:* ${patientName || 'Customer'} (ID: ${formatPatientId(patientId)})\n*Doctor:* ${docSelect === 'CUSTOM' ? customDoc : docSelect}\n*Date:* ${new Date().toISOString().slice(0, 10)}\n----------------------------------\n*ITEMS:*\n${itemsSummary}\n----------------------------------\n*Sub-Total:* ${currencySymbol}${subtotal.toFixed(2)}\n*Discount:* -${currencySymbol}${discountAmount.toFixed(2)}\n${roundOffSummary}*${totalLabel}:* ${currencySymbol}${Math.abs(grandTotal).toFixed(2)}\n*${paymentLabel} (${resolvedPayMode}):* ${currencySymbol}${Math.abs(effectivePaid).toFixed(2)}\n${Math.abs(effectiveDue) > 0.005 ? `*${balanceLabel}:* ${currencySymbol}${Math.abs(effectiveDue).toFixed(2)}\n` : ''}\n${invoiceTerms ? `${invoiceTerms}\n\n` : ''}${waGroupLink ? `Join WhatsApp Updates: ${waGroupLink}\n` : ''}_Thank you for choosing ${invoiceConfig.name}!_`;
 
     const url = `https://api.whatsapp.com/send?phone=${formatted}&text=${encodeURIComponent(msg)}`;
     window.open(url, '_blank');
@@ -2288,6 +2315,15 @@ export const POSTab: React.FC<POSTabProps> = ({
             </span>
           </div>
 
+          {Math.abs(roundOffAmount) > 0.005 && (
+            <div className="flex justify-between items-center text-[10px] text-text-muted">
+              <span className="font-medium">Round Off</span>
+              <span className="font-bold font-mono text-text">
+                {roundOffAmount > 0 ? '+' : ''}{currencySymbol} {roundOffAmount.toFixed(2)}
+              </span>
+            </div>
+          )}
+
           <div className="flex justify-between items-center bg-primary/12 px-2.5 py-1.5 rounded-xl border border-primary/30">
             <span className="font-extrabold text-text text-[11px] uppercase tracking-wide">
               {isRefundTotal ? 'Refund to patient' : returnOfSaleId ? 'Exchange balance' : 'Grand total'}
@@ -2344,7 +2380,11 @@ export const POSTab: React.FC<POSTabProps> = ({
             />
           )}
 
-          {!returnOfSaleId && activePatientRef && (
+          {!returnOfSaleId && activePatientRef && dueBillsError && (
+            <p role="alert" className="text-[10px] text-danger">{dueBillsError}</p>
+          )}
+          {!returnOfSaleId && activePatientRef && !dueBillsLoading && !dueBillsError &&
+            (dueBillsSummary?.totalOutstanding ?? 0) > 0.005 && (
             <section className="space-y-2 rounded-xl border border-border bg-bg/50 p-2.5">
               <div className="flex items-center justify-between gap-2">
                 <h4 className="text-[10px] font-bold uppercase tracking-wide text-text">
@@ -2359,11 +2399,6 @@ export const POSTab: React.FC<POSTabProps> = ({
               <p className="text-[10px] text-text-muted">
                 Choose only the earlier balances paid with this checkout. Unselected bills stay due.
               </p>
-              {dueBillsLoading && <p className="text-[10px] text-text-muted">Loading this patient's due bills…</p>}
-              {dueBillsError && <p role="alert" className="text-[10px] text-danger">{dueBillsError}</p>}
-              {!dueBillsLoading && !dueBillsError && dueBillsSummary && dueBillsSummary.totalOutstanding <= 0.005 && (
-                <p className="text-[10px] text-text-muted">No previous outstanding balances.</p>
-              )}
               {dueBillsSummary && dueBillsSummary.legacyBalance > 0.005 && (
                 <label className="flex items-center gap-2 rounded-lg border border-border px-2 py-1.5 text-[10px]">
                   <input
@@ -2399,49 +2434,76 @@ export const POSTab: React.FC<POSTabProps> = ({
                   )}
                 </label>
               )}
-              {dueBillsSummary?.invoices.map(invoice => (
-                <label key={invoice.id} className="flex items-center gap-2 rounded-lg border border-border px-2 py-1.5 text-[10px]">
-                  <input
-                    type="checkbox"
-                    checked={selectedPreviousDueAmounts[invoice.id] !== undefined}
-                    onChange={event => setSelectedPreviousDueAmounts(previous => {
-                      const next = { ...previous };
-                      if (event.target.checked) next[invoice.id] = invoice.remainingAmount;
-                      else delete next[invoice.id];
-                      return next;
-                    })}
-                  />
-                  <span className="min-w-0 flex-1 truncate">
-                    {invoice.invoiceNo || 'Invoice'} · {invoice.date} · remaining{' '}
-                    <span className="font-mono font-semibold">{currencySymbol}{invoice.remainingAmount.toFixed(2)}</span>
-                  </span>
-                  {selectedPreviousDueAmounts[invoice.id] !== undefined && (
+              {dueBillsSummary?.invoices.map(invoice => {
+                const rawAmount = selectedPreviousDueAmounts[invoice.id];
+                const roundedPayment = rawAmount === undefined
+                  ? undefined
+                  : roundCurrencyAmountToWholeUnit(rawAmount, invoiceConfig.currency);
+                return (
+                  <label key={invoice.id} className="flex items-center gap-2 rounded-lg border border-border px-2 py-1.5 text-[10px]">
                     <input
-                      aria-label={`Amount to pay for invoice ${invoice.invoiceNo || invoice.id}`}
-                      type="number"
-                      min="0.01"
-                      max={invoice.remainingAmount}
-                      step="0.01"
-                      value={selectedPreviousDueAmounts[invoice.id]}
-                      onChange={event => {
-                        const amount = Math.min(
-                          invoice.remainingAmount,
-                          Math.max(0, Number.parseFloat(event.target.value) || 0)
-                        );
-                        setSelectedPreviousDueAmounts(previous => ({
-                          ...previous,
-                          [invoice.id]: Number(amount.toFixed(2)),
-                        }));
-                      }}
-                      className="w-24 rounded-md border border-border bg-surface px-1.5 py-1 text-right font-mono"
+                      type="checkbox"
+                      checked={rawAmount !== undefined}
+                      onChange={event => setSelectedPreviousDueAmounts(previous => {
+                        const next = { ...previous };
+                        if (event.target.checked) next[invoice.id] = invoice.remainingAmount;
+                        else delete next[invoice.id];
+                        return next;
+                      })}
                     />
-                  )}
-                </label>
-              ))}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{invoice.latestPaymentBillNo || invoice.invoiceNo || 'Invoice'} · {invoice.date}</span>
+                      <span className="block text-text-muted">
+                        Grand Total <span className="font-mono font-semibold">{currencySymbol}{invoice.invoiceTotal.toFixed(2)}</span>
+                        {' · '}Remaining <span className="font-mono font-semibold">{currencySymbol}{invoice.remainingAmount.toFixed(2)}</span>
+                      </span>
+                      {roundedPayment && (
+                        <span className="block font-semibold text-text">
+                          Collect {currencySymbol}{roundedPayment.amount.toFixed(2)}
+                          {Math.abs(roundedPayment.roundOffAmount) > 0.005
+                            ? ` · Round Off ${roundedPayment.roundOffAmount > 0 ? '+' : ''}${currencySymbol}${roundedPayment.roundOffAmount.toFixed(2)}`
+                            : ''}
+                        </span>
+                      )}
+                    </span>
+                    {rawAmount !== undefined && (
+                      <input
+                        aria-label={`Amount before round-off for invoice ${invoice.invoiceNo || invoice.id}`}
+                        type="number"
+                        min="0.01"
+                        max={invoice.remainingAmount}
+                        step="0.01"
+                        value={rawAmount}
+                        onChange={event => {
+                          const amount = Math.min(
+                            invoice.remainingAmount,
+                            Math.max(0, Number.parseFloat(event.target.value) || 0)
+                          );
+                          setSelectedPreviousDueAmounts(previous => ({
+                            ...previous,
+                            [invoice.id]: Number(amount.toFixed(2)),
+                          }));
+                        }}
+                        className="w-24 rounded-md border border-border bg-surface px-1.5 py-1 text-right font-mono"
+                      />
+                    )}
+                  </label>
+                );
+              })}
               {previousDuePaymentTotal > 0 && (
-                <div className="flex justify-between border-t border-border pt-1.5 text-[10px] font-semibold">
-                  <span>Selected previous dues</span>
-                  <span className="font-mono">{currencySymbol}{previousDuePaymentTotal.toFixed(2)}</span>
+                <div className="space-y-1 border-t border-border pt-1.5 text-[10px] font-semibold">
+                  <div className="flex justify-between">
+                    <span>Selected previous dues</span>
+                    <span className="font-mono">{currencySymbol}{previousDuePaymentTotal.toFixed(2)}</span>
+                  </div>
+                  {Math.abs(previousDueRoundOffTotal) > 0.005 && (
+                    <div className="flex justify-between text-text-muted">
+                      <span>Round Off on previous bills</span>
+                      <span className="font-mono">
+                        {previousDueRoundOffTotal > 0 ? '+' : ''}{currencySymbol}{previousDueRoundOffTotal.toFixed(2)}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -2451,7 +2513,7 @@ export const POSTab: React.FC<POSTabProps> = ({
           <div className="grid grid-cols-2 gap-1.5">
             <div>
               <label className="block text-[9px] text-emerald-600 dark:text-emerald-400 font-bold mb-0.5">
-                {isRefundTotal ? 'Refunded' : 'Collected'}
+                {isRefundTotal ? 'Refunded' : 'Current bill collected'}
               </label>
               <input
                 type="number"
@@ -2482,6 +2544,12 @@ export const POSTab: React.FC<POSTabProps> = ({
               />
             </div>
           </div>
+          {previousDuePaymentTotal > 0 && (
+            <div className="flex justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] font-bold">
+              <span>Total collected at checkout (including previous dues)</span>
+              <span className="shrink-0 font-mono">{currencySymbol}{checkoutCollectionTotal.toFixed(2)}</span>
+            </div>
+          )}
 
           {/* SUCCESS MESSAGE IF INVOICE GENERATED */}
           {checkoutSuccessMsg && (
@@ -2665,6 +2733,14 @@ export const POSTab: React.FC<POSTabProps> = ({
                   </span>
                   <span className="font-mono font-semibold">−{currencySymbol}{discountAmount.toFixed(2)}</span>
                 </div>
+                {Math.abs(roundOffAmount) > 0.005 && (
+                  <div className="flex justify-between gap-4">
+                    <span className="text-text-muted">Round Off</span>
+                    <span className="font-mono font-semibold">
+                      {roundOffAmount > 0 ? '+' : ''}{currencySymbol}{roundOffAmount.toFixed(2)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between gap-4 border-t border-border pt-1.5 text-sm font-bold">
                   <span>{isRefundTotal ? 'Refund to patient' : returnOfSaleId ? 'Exchange balance' : 'Grand Total'}</span>
                   <span className={`font-mono ${isRefundTotal ? 'text-rose-600 dark:text-rose-400' : 'text-success'}`}>
@@ -2693,10 +2769,20 @@ export const POSTab: React.FC<POSTabProps> = ({
                     const invoice = allocation.kind === 'invoice'
                       ? dueBillsSummary?.invoices.find(item => item.id === allocation.invoiceId)
                       : undefined;
+                    const allocationRoundOff = allocation.roundOffAmount || 0;
                     return (
                       <div key={`${allocation.kind}-${allocation.invoiceId || index}`} className="flex justify-between gap-3">
                         <span className="text-text-muted">
-                          {allocation.kind === 'legacy' ? 'Unallocated opening balance' : invoice?.invoiceNo || 'Previous invoice'}
+                          <span className="block">
+                            {allocation.kind === 'legacy'
+                              ? 'Unallocated opening balance'
+                              : `${invoice?.latestPaymentBillNo || invoice?.invoiceNo || 'Previous invoice'}${invoice ? ` · Grand Total ${currencySymbol}${invoice.invoiceTotal.toFixed(2)}` : ''}`}
+                          </span>
+                          {Math.abs(allocationRoundOff) > 0.005 && (
+                            <span className="block">
+                              Round Off {allocationRoundOff > 0 ? '+' : ''}{currencySymbol}{allocationRoundOff.toFixed(2)}
+                            </span>
+                          )}
                         </span>
                         <span className="font-mono font-semibold">
                           {currencySymbol}{allocation.amount.toFixed(2)}
@@ -2707,7 +2793,7 @@ export const POSTab: React.FC<POSTabProps> = ({
                   <div className="flex justify-between gap-3 border-t border-amber-500/20 pt-1.5 font-bold">
                     <span>Total collected at checkout</span>
                     <span className="font-mono">
-                      {currencySymbol}{(Math.abs(effectivePaid) + previousDuePaymentTotal).toFixed(2)}
+                      {currencySymbol}{checkoutCollectionTotal.toFixed(2)}
                     </span>
                   </div>
                 </div>

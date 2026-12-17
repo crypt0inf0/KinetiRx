@@ -275,7 +275,8 @@ Permission: `pos` or `due-khata` (or `admin`).
 
 `GET /api/due-bills` returns the legacy balance and open invoices with original
 and remaining amounts, original totals/discounts, item details, and the most
-recent `latestPaymentBillNo`, `latestPaymentAmount`, and `latestPaymentMethod`
+recent `latestPaymentBillNo`, `latestPaymentAmount`, `latestPaymentRoundOffAmount`,
+and `latestPaymentMethod`
 when an invoice has been partially paid. Payment responses include each
 allocation's amount and authoritative remaining balance after payment. Invoice
 allocations also receive a durable `billNo` for the
@@ -291,17 +292,25 @@ balance allocations do not have an original invoice to suffix. The
   "payment": {
     "method": "Cash",
     "allocations": [
-      { "kind": "invoice", "invoiceId": "due-invoice-id", "amount": 25.00 },
+      {
+        "kind": "invoice", "invoiceId": "due-invoice-id",
+        "amount": 25.00, "roundOffAmount": -0.25
+      },
       { "kind": "legacy", "amount": 10.00 }
     ]
   }
 }
 ```
 
-Each allocation must be positive, no greater than the selected remaining
-balance, and limited to two decimal places. Payments and allocations are
-append-only. The response includes the resulting aggregate balance and, for
-invoice allocations, the receipt number.
+Each allocation's `amount` is the cash collected. Invoice allocations may
+include a signed `roundOffAmount` (at most ₹0.50 in either direction); the
+invoice balance decreases by `amount - roundOffAmount`. For example, collecting
+₹100 against a ₹100.25 balance uses `roundOffAmount: -0.25`, while collecting
+₹101 against a ₹100.75 balance uses `roundOffAmount: 0.25`. Legacy opening
+balance allocations do not support round-off. Amounts are limited to two
+decimal places. Payments and allocations are append-only. The response
+includes the resulting aggregate balance and, for invoice allocations, the
+receipt number and round-off amount.
 
 ---
 
@@ -380,7 +389,10 @@ sequence continues after any existing numbers matching `INV-N`.
   "duePayment": {
     "method": "Cash",
     "allocations": [
-      { "kind": "invoice", "invoiceId": "due-invoice-id", "amount": 25.00 }
+      {
+        "kind": "invoice", "invoiceId": "due-invoice-id",
+        "amount": 25.00, "roundOffAmount": -0.25
+      }
     ]
   },
   "createdAt": "...", "updatedAt": "..."

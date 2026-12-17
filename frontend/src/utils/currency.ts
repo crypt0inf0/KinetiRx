@@ -31,3 +31,26 @@ export function getCurrencySymbol(currency?: string | null): string {
   // Already a symbol (or a custom one the user typed) — use as-is.
   return trimmed;
 }
+
+export function roundCurrencyAmountToWholeUnit(
+  amount: number,
+  currency?: string | null
+): { amount: number; roundOffAmount: number } {
+  const rawAmount = Number(amount.toFixed(2));
+  const configuredCurrency = currency?.trim() || 'INR';
+  if (
+    configuredCurrency.toUpperCase() !== 'INR' &&
+    configuredCurrency !== '₹'
+  ) {
+    return { amount: rawAmount, roundOffAmount: 0 };
+  }
+
+  const roundedAmount = Math.round(rawAmount);
+  if (roundedAmount <= 0 && rawAmount > 0) {
+    return { amount: rawAmount, roundOffAmount: 0 };
+  }
+  return {
+    amount: roundedAmount,
+    roundOffAmount: Number((roundedAmount - rawAmount).toFixed(2)),
+  };
+}

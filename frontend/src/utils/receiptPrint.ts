@@ -34,6 +34,22 @@ function getDiscountAmount(invoice: InvoicePrintData): number {
   return invoice.discountAmount ?? invoice.subtotal * (invoice.discountPercent / 100);
 }
 
+function getRoundOffFromTotals(grandTotal: number, subtotal: number, discountAmount: number): number {
+  if (Math.abs(grandTotal - Math.round(grandTotal)) > 0.005) return 0;
+  const rawTotal = Number((subtotal - discountAmount).toFixed(2));
+  return Number((grandTotal - rawTotal).toFixed(2));
+}
+
+function getRoundOffAmount(invoice: InvoicePrintData): number {
+  if (invoice.roundOffAmount !== undefined) return invoice.roundOffAmount;
+  if (invoice.returnOfInvoiceNo) return 0;
+  return getRoundOffFromTotals(
+    invoice.grandTotal,
+    invoice.subtotal,
+    getDiscountAmount(invoice)
+  );
+}
+
 type PreviousDuePayment = NonNullable<InvoicePrintData['previousDuePayments']>[number];
 
 function buildThermalPreviousDueHtml(
@@ -50,6 +66,10 @@ function buildThermalPreviousDueHtml(
       <td style="text-align:right;">${item.total.toFixed(2)}</td>
     </tr>`).join('');
   const isLegacy = settlement.kind === 'legacy';
+  const roundOffAmount = isLegacy
+    ? 0
+    : getRoundOffFromTotals(settlement.invoiceTotal, settlement.subtotal, settlement.discountAmount);
+  const paymentRoundOffAmount = settlement.roundOffAmount || 0;
   return `
     <section class="previous-settlement">
       <div class="center bold">${esc(config.name)}</div>
@@ -69,11 +89,17 @@ function buildThermalPreviousDueHtml(
         ${!isLegacy ? `<tr><td>Sub-Total</td><td style="text-align:right;">${money(settlement.subtotal)}</td></tr>
           ${settlement.discountAmount > 0
             ? `<tr><td>Discount</td><td style="text-align:right;">-${money(settlement.discountAmount)}</td></tr>`
+            : ''}
+          ${Math.abs(roundOffAmount) > 0.005
+            ? `<tr><td>Round Off</td><td style="text-align:right;">${roundOffAmount > 0 ? '+' : '-'}${money(Math.abs(roundOffAmount))}</td></tr>`
             : ''}` : ''}
         <tr><td>${isLegacy ? 'Balance before payment' : 'Grand Total'}</td><td style="text-align:right;">${money(settlement.invoiceTotal)}</td></tr>
         ${!isLegacy ? `<tr><td>Paid at billing</td><td style="text-align:right;">${money(settlement.originalPaidAmount)}</td></tr>
           <tr><td>Due at billing</td><td style="text-align:right;">${money(settlement.originalDueAmount)}</td></tr>` : ''}
         <tr class="bold"><td>${isLegacy ? 'Paid now' : 'Partial Paid'}</td><td style="text-align:right;">${money(settlement.amountPaid)}</td></tr>
+        ${Math.abs(settlement.roundOffAmount || 0) > 0.005
+          ? `<tr><td>Payment Round Off</td><td style="text-align:right;">${paymentRoundOffAmount > 0 ? '+' : '-'}${money(Math.abs(paymentRoundOffAmount))}</td></tr>`
+          : ''}
         <tr class="bold"><td>${isLegacy ? 'Remaining balance' : 'Due Balance'}</td><td style="text-align:right;">${money(settlement.remainingAmount)}</td></tr>
       </table>
     </section>`;
@@ -94,6 +120,10 @@ function buildA4PreviousDueHtml(
       <td class="r">${currencySymbol} ${item.total.toFixed(2)}</td>
     </tr>`).join('');
   const isLegacy = settlement.kind === 'legacy';
+  const roundOffAmount = isLegacy
+    ? 0
+    : getRoundOffFromTotals(settlement.invoiceTotal, settlement.subtotal, settlement.discountAmount);
+  const paymentRoundOffAmount = settlement.roundOffAmount || 0;
   return `
     <div class="box invoice-page previous-settlement">
       <div class="header">
@@ -133,11 +163,17 @@ function buildA4PreviousDueHtml(
         ${!isLegacy ? `<div><span>Sub-Total</span><span>${currencySymbol} ${settlement.subtotal.toFixed(2)}</span></div>
           ${settlement.discountAmount > 0
             ? `<div><span>Discount</span><span>- ${currencySymbol} ${settlement.discountAmount.toFixed(2)}</span></div>`
+            : ''}
+          ${Math.abs(roundOffAmount) > 0.005
+            ? `<div><span>Round Off</span><span>${roundOffAmount > 0 ? '+' : '-'} ${currencySymbol} ${Math.abs(roundOffAmount).toFixed(2)}</span></div>`
             : ''}` : ''}
         <div><span>${isLegacy ? 'Balance before payment' : 'Grand Total'}</span><span>${currencySymbol} ${settlement.invoiceTotal.toFixed(2)}</span></div>
         ${!isLegacy ? `<div><span>Paid at billing</span><span>${currencySymbol} ${settlement.originalPaidAmount.toFixed(2)}</span></div>
           <div><span>Due at billing</span><span>${currencySymbol} ${settlement.originalDueAmount.toFixed(2)}</span></div>` : ''}
         <div><span>${isLegacy ? 'Paid now' : 'Partial Paid'}</span><span>${currencySymbol} ${settlement.amountPaid.toFixed(2)}</span></div>
+        ${Math.abs(settlement.roundOffAmount || 0) > 0.005
+          ? `<div><span>Payment Round Off</span><span>${paymentRoundOffAmount > 0 ? '+' : '-'} ${currencySymbol} ${Math.abs(paymentRoundOffAmount).toFixed(2)}</span></div>`
+          : ''}
         <div><span>${isLegacy ? 'Remaining balance' : 'Due Balance'}</span><span>${currencySymbol} ${settlement.remainingAmount.toFixed(2)}</span></div>
       </div>
     </div>`;
@@ -173,6 +209,7 @@ function buildThermalPaymentReceiptHtml(
   receipt: NonNullable<InvoicePrintData['paymentReceipt']>
 ): string {
   const money = moneyFor(getCurrencySymbol(config.currency));
+  const paymentRoundOffAmount = receipt.roundOffAmount || 0;
   const licenseDetails = [
     config.dl.trim() ? `DL No: ${esc(config.dl.trim())}` : '',
     config.gst.trim() ? `GSTIN: ${esc(config.gst.trim())}` : '',
@@ -229,8 +266,14 @@ function buildThermalPaymentReceiptHtml(
       ${getDiscountAmount(invoice) > 0
         ? `<tr><td>Discount</td><td style="text-align:right;">-${money(getDiscountAmount(invoice))}</td></tr>`
         : ''}
+      ${Math.abs(getRoundOffAmount(invoice)) > 0.005
+        ? `<tr><td>Round Off</td><td style="text-align:right;">${getRoundOffAmount(invoice) > 0 ? '+' : '-'}${money(Math.abs(getRoundOffAmount(invoice)))}</td></tr>`
+        : ''}
       <tr class="bold"><td>Grand Total</td><td style="text-align:right;">${money(receipt.originalInvoiceTotal)}</td></tr>
       <tr class="bold"><td>Partial Paid</td><td style="text-align:right;">${money(receipt.amountPaid)}</td></tr>
+      ${Math.abs(paymentRoundOffAmount) > 0.005
+        ? `<tr><td>Payment Round Off</td><td style="text-align:right;">${paymentRoundOffAmount > 0 ? '+' : '-'}${money(Math.abs(paymentRoundOffAmount))}</td></tr>`
+        : ''}
       <tr class="bold"><td>Due Balance</td><td style="text-align:right;">${money(receipt.remainingDue)}</td></tr>
     </table>
     <div class="divider"></div>
@@ -246,6 +289,7 @@ function buildA4PaymentReceiptHtml(
   receipt: NonNullable<InvoicePrintData['paymentReceipt']>
 ): string {
   const currencySymbol = getCurrencySymbol(config.currency);
+  const paymentRoundOffAmount = receipt.roundOffAmount || 0;
   const licenseDetails = [
     config.dl.trim() ? `DL No: ${esc(config.dl.trim())}` : '',
     config.gst.trim() ? `GSTIN: ${esc(config.gst.trim())}` : '',
@@ -323,8 +367,14 @@ function buildA4PaymentReceiptHtml(
       ${getDiscountAmount(invoice) > 0
         ? `<div><span>Discount</span><span>- ${currencySymbol} ${getDiscountAmount(invoice).toFixed(2)}</span></div>`
         : ''}
+      ${Math.abs(getRoundOffAmount(invoice)) > 0.005
+        ? `<div><span>Round Off</span><span>${getRoundOffAmount(invoice) > 0 ? '+' : '-'} ${currencySymbol} ${Math.abs(getRoundOffAmount(invoice)).toFixed(2)}</span></div>`
+        : ''}
       <div class="amount"><span>Grand Total</span><span>${currencySymbol} ${receipt.originalInvoiceTotal.toFixed(2)}</span></div>
       <div class="amount"><span>Partial Paid</span><span>${currencySymbol} ${receipt.amountPaid.toFixed(2)}</span></div>
+      ${Math.abs(paymentRoundOffAmount) > 0.005
+        ? `<div><span>Payment Round Off</span><span>${paymentRoundOffAmount > 0 ? '+' : '-'} ${currencySymbol} ${Math.abs(paymentRoundOffAmount).toFixed(2)}</span></div>`
+        : ''}
       <div class="amount"><span>Due Balance</span><span>${currencySymbol} ${receipt.remainingDue.toFixed(2)}</span></div>
     </div>
   </div>
@@ -428,6 +478,9 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
     <tr><td>Sub-Total</td><td style="text-align:right;">${money(invoice.subtotal)}</td></tr>
     ${getDiscountAmount(invoice) > 0
       ? `<tr><td>Discount</td><td style="text-align:right;">-${money(getDiscountAmount(invoice))}</td></tr>`
+      : ''}
+    ${Math.abs(getRoundOffAmount(invoice)) > 0.005
+      ? `<tr><td>Round Off</td><td style="text-align:right;">${getRoundOffAmount(invoice) > 0 ? '+' : '-'}${money(Math.abs(getRoundOffAmount(invoice)))}</td></tr>`
       : ''}
     <tr class="bold" style="font-size:${widthMm === 58 ? '11.5px' : '12.5px'};">
       <td>${invoice.grandTotal < 0 ? 'Refund Total' : isReturn ? 'Exchange Balance' : 'Grand Total'}</td><td style="text-align:right;">${money(Math.abs(invoice.grandTotal))}</td>
@@ -572,6 +625,9 @@ function buildA4Html(config: InvoiceConfig, invoice: InvoicePrintData): string {
         <div class="row"><span>Sub-Total:</span><span>${currencySymbol} ${invoice.subtotal.toFixed(2)}</span></div>
         ${getDiscountAmount(invoice) > 0
           ? `<div class="row" style="color:#4338ca;font-weight:700;"><span>Discount:</span><span>- ${currencySymbol} ${getDiscountAmount(invoice).toFixed(2)}</span></div>`
+          : ''}
+        ${Math.abs(getRoundOffAmount(invoice)) > 0.005
+          ? `<div class="row"><span>Round Off:</span><span>${getRoundOffAmount(invoice) > 0 ? '+' : '-'} ${currencySymbol} ${Math.abs(getRoundOffAmount(invoice)).toFixed(2)}</span></div>`
           : ''}
         <div class="grand"><span>${invoice.grandTotal < 0 ? 'Refund Total:' : isReturn ? 'Exchange Balance:' : 'Grand Total:'}</span><span>${currencySymbol} ${Math.abs(invoice.grandTotal).toFixed(2)}</span></div>
         <div class="row paid"><span>${invoice.paidAmount < 0 ? 'Refunded:' : 'Paid:'}</span><span>${currencySymbol} ${Math.abs(invoice.paidAmount).toFixed(2)}</span></div>

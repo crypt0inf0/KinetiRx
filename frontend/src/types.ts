@@ -163,6 +163,7 @@ export interface DuePaymentAllocation {
   kind: 'invoice' | 'legacy';
   invoiceId?: string;
   amount: number;
+  roundOffAmount?: number;
 }
 
 export interface DueInvoiceSummary {
@@ -177,6 +178,7 @@ export interface DueInvoiceSummary {
   remainingAmount: number;
   latestPaymentBillNo?: string;
   latestPaymentAmount?: number;
+  latestPaymentRoundOffAmount?: number;
   latestPaymentMethod?: string;
   items: Array<{
     name: string;
@@ -391,6 +393,7 @@ export interface InvoicePaymentReceiptData {
   originalInvoiceTotal: number;
   balanceBeforePayment: number;
   amountPaid: number;
+  roundOffAmount?: number;
   remainingDue: number;
   paymentMethod: string;
 }
@@ -422,6 +425,7 @@ export interface InvoicePrintData {
   discountAmount?: number;
   discountPercent: number;
   grandTotal: number;
+  roundOffAmount?: number;
   paidAmount: number;
   dueAmount: number;
   paymentMode: string;
@@ -446,6 +450,7 @@ export interface InvoicePrintData {
     originalPaidAmount: number;
     originalDueAmount: number;
     amountPaid: number;
+    roundOffAmount?: number;
     remainingAmount: number;
   }>;
 }
