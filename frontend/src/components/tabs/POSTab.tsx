@@ -486,6 +486,7 @@ export const POSTab: React.FC<POSTabProps> = ({
 
   const handleAddBillTab = () => {
     if (isGeneratingBillRef.current) return;
+    setPOSView('billing');
     const id = nextBillIdRef.current++;
     const nextDraft = createPOSBillDraft(id, getNextSequentialPatientId(allKnownPatients));
     const currentDraft = captureActiveBill();
@@ -530,6 +531,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     if (nextIndex === null) return;
 
     event.preventDefault();
+    setPOSView('billing');
     const nextTab = billTabs[nextIndex];
     handleSwitchBill(nextTab.id);
     billTabButtonsRef.current.get(nextTab.id)?.focus();
@@ -1187,6 +1189,11 @@ export const POSTab: React.FC<POSTabProps> = ({
     }
   };
 
+  const focusSearchOnItem = (index: number) => {
+    setActiveItemIndex(index);
+    searchInputRef.current?.focus();
+  };
+
   useEffect(() => {
     const handlePOSShortcut = (event: KeyboardEvent) => {
       if (
@@ -1222,44 +1229,7 @@ export const POSTab: React.FC<POSTabProps> = ({
   const topSpacerHeight = firstItemIndex * POS_ITEM_ROW_HEIGHT;
   const bottomSpacerHeight = (filteredItems.length - lastItemIndex) * POS_ITEM_ROW_HEIGHT;
 
-  return <>
-    <div role="tablist" aria-label="POS workflow" className="mb-3 flex gap-2 rounded-2xl border border-border bg-surface p-1.5">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={posView === 'billing'}
-        onClick={() => setPOSView('billing')}
-        className={`rounded-xl px-4 py-2 text-sm font-bold transition ${
-          posView === 'billing'
-            ? 'bg-primary/15 text-primary'
-            : 'text-text-muted hover:bg-surface-elevated hover:text-text'
-        }`}
-      >
-        New sale
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={posView === 'returns'}
-        onClick={() => setPOSView('returns')}
-        className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition ${
-          posView === 'returns'
-            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-            : 'text-text-muted hover:bg-surface-elevated hover:text-text'
-        }`}
-      >
-        <Undo2 className="h-4 w-4" /> Returns & exchanges
-      </button>
-    </div>
-    {posView === 'returns' ? (
-      <POSReturnsPanel
-        salesHistory={salesHistory}
-        medicines={medicines}
-        currency={invoiceConfig.currency}
-        onLoadReturn={handleLoadReturn}
-      />
-    ) : (
-      <>
+  const billNavigation = (
     <div className="flex items-center gap-2 min-w-0 p-1.5 rounded-2xl bg-surface border border-border mb-3">
       <div
         role="tablist"
@@ -1281,11 +1251,14 @@ export const POSTab: React.FC<POSTabProps> = ({
                 type="button"
                 role="tab"
                 id={`pos-bill-tab-${tab.id}`}
-                aria-controls={`pos-bill-panel-${tab.id}`}
-                aria-selected={isActive}
+                aria-controls={posView === 'billing' ? `pos-bill-panel-${tab.id}` : undefined}
+                aria-selected={isActive && posView === 'billing'}
                 aria-label={`Bill ${billNumber}, ${itemCount} ${itemCount === 1 ? 'item' : 'items'}`}
                 tabIndex={isActive ? 0 : -1}
-                onClick={() => handleSwitchBill(tab.id)}
+                onClick={() => {
+                  setPOSView('billing');
+                  handleSwitchBill(tab.id);
+                }}
                 onKeyDown={event => handleBillTabKeyDown(event, index)}
                 disabled={isGeneratingBill}
                 className={`flex shrink-0 items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
@@ -1310,10 +1283,25 @@ export const POSTab: React.FC<POSTabProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-
           );
         })}
       </div>
+      <button
+        type="button"
+        onClick={() => setPOSView('returns')}
+        disabled={isGeneratingBill}
+        aria-pressed={posView === 'returns'}
+        aria-label="Returns & exchanges"
+        title="Returns & exchanges"
+        className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+          posView === 'returns'
+            ? 'border-rose-500/40 bg-rose-500/20 text-rose-700 dark:text-rose-300'
+            : 'border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300'
+        }`}
+      >
+        <Undo2 className="h-4 w-4" />
+        <span>Returns & exchanges</span>
+      </button>
       <button
         type="button"
         onClick={handleAddBillTab}
@@ -1326,6 +1314,19 @@ export const POSTab: React.FC<POSTabProps> = ({
         <span className="hidden sm:inline">New bill</span>
       </button>
     </div>
+  );
+
+  return <>
+    {billNavigation}
+    {posView === 'returns' ? (
+      <POSReturnsPanel
+        salesHistory={salesHistory}
+        medicines={medicines}
+        currency={invoiceConfig.currency}
+        onLoadReturn={handleLoadReturn}
+      />
+    ) : (
+      <>
     {returnOfSaleId && (
       <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs">
         <span className="font-semibold text-rose-700 dark:text-rose-300">
@@ -1750,6 +1751,10 @@ export const POSTab: React.FC<POSTabProps> = ({
                           key={item.id}
                           id={`pos-item-row-${itemIndex}`}
                           aria-selected={isActive}
+                          onClick={event => {
+                            if (event.target instanceof Element && event.target.closest('button')) return;
+                            focusSearchOnItem(itemIndex);
+                          }}
                           style={{ height: POS_ITEM_ROW_HEIGHT }}
                           className={`transition text-text ${
                             isActive ? 'bg-primary/10 ring-2 ring-inset ring-primary/60' : 'hover:bg-surface'
@@ -1809,7 +1814,10 @@ export const POSTab: React.FC<POSTabProps> = ({
                             <div className="flex items-center justify-center gap-1.5 flex-wrap">
                               <button
                                 type="button"
-                                onClick={() => handleAddToCart(item, 'strip', 1)}
+                                onClick={() => {
+                                  handleAddToCart(item, 'strip', 1);
+                                  focusSearchOnItem(itemIndex);
+                                }}
                                 className="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-0.5 cursor-pointer backdrop-blur-sm"
                               >
                                 <Plus className="w-3 h-3" /> Strip
@@ -1817,7 +1825,10 @@ export const POSTab: React.FC<POSTabProps> = ({
                               {isMed && (
                                 <button
                                   type="button"
-                                  onClick={() => handlePromptLoose(item as Medicine)}
+                                  onClick={() => {
+                                    handlePromptLoose(item as Medicine);
+                                    focusSearchOnItem(itemIndex);
+                                  }}
                                   className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 px-2 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer backdrop-blur-sm"
                                 >
                                   + Loose
