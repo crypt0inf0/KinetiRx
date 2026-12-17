@@ -870,6 +870,8 @@ export function App() {
                 patientsDue={patientsDue}
                 setPatientsDue={setPatientsDue}
                 setPatientsDueRaw={setPatientsDueRaw}
+                salesHistory={salesHistory}
+                onPrintInvoice={data => setInvoicePrintData(data)}
                 shopName={invoiceConfig.name}
                 shopPhone={invoiceConfig.phone}
               />
@@ -1278,6 +1280,7 @@ export function App() {
         dailyRegister={dailyRegister}
         expenses={expenses}
         selectedPatient={selectedPatientForCV}
+        onViewInvoice={data => setInvoicePrintData(data)}
       />
     </div>
   );

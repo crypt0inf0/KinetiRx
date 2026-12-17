@@ -2,15 +2,29 @@ import React, { useMemo, useState } from 'react';
 import {
   CreditCard,
   Download,
+  Eye,
   HandCoins,
   MessageCircle,
   Phone,
+  Receipt,
   Search,
   User,
+  X,
 } from 'lucide-react';
-import { InvoiceConfig, PatientRecord } from '../../types';
+import {
+  DueBillsSummary,
+  DueInvoiceSummary,
+  InvoiceConfig,
+  InvoicePrintData,
+  PatientRecord,
+  SalesRecord,
+} from '../../types';
 import { formatPatientId, stripPatientIdPrefix } from '../../utils/patientUtils';
-import { exportToCSV, formatWhatsAppPhone } from '../../utils/exportCsv';
+import {
+  exportToCSV,
+  formatWhatsAppPhone,
+  salesRecordToInvoicePrintData,
+} from '../../utils/exportCsv';
 import { getCurrencySymbol } from '../../utils/currency';
 import { getTodayISODate } from '../../utils/dateUtils';
 import { SearchClearButton } from '../SearchClearButton';
@@ -22,6 +36,8 @@ interface DueKhataTabProps {
   patientsDue: PatientRecord[];
   setPatientsDue: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
   setPatientsDueRaw?: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
+  salesHistory: SalesRecord[];
+  onPrintInvoice: (invoice: InvoicePrintData) => void;
   shopName: string;
   shopPhone: string;
 }
@@ -31,10 +47,18 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
   patientsDue,
   setPatientsDue,
   setPatientsDueRaw,
+  salesHistory,
+  onPrintInvoice,
   shopName,
   shopPhone,
 }) => {
   const [search, setSearch] = useState('');
+  const [invoiceDialog, setInvoiceDialog] = useState<{
+    patient: PatientRecord;
+    summary?: DueBillsSummary;
+    loading: boolean;
+    error?: string;
+  } | null>(null);
   const currencySymbol = getCurrencySymbol(invoiceConfig?.currency);
 
   const dueSearchIndex = useMemo(
@@ -127,6 +151,62 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
     } catch (error) {
       alert(`Could not record this due payment. ${error instanceof Error ? error.message : ''}`);
     }
+  };
+
+  const handleOpenInvoices = async (patient: PatientRecord) => {
+    setInvoiceDialog({ patient, loading: true });
+    try {
+      const summary = await dueBillingApi.list(patient.id);
+      setInvoiceDialog(current =>
+        current?.patient.id === patient.id
+          ? { patient, summary, loading: false }
+          : current
+      );
+    } catch (error) {
+      setInvoiceDialog(current =>
+        current?.patient.id === patient.id
+          ? {
+            patient,
+            loading: false,
+            error: error instanceof Error ? error.message : 'Could not load invoices.',
+          }
+          : current
+      );
+    }
+  };
+
+  const handlePrintDueInvoice = (patient: PatientRecord, invoice: DueInvoiceSummary) => {
+    const sale = salesHistory.find(s =>
+      (s.inv || s.invoiceNo || '').trim().toLowerCase() === invoice.invoiceNo.trim().toLowerCase()
+    );
+    const printData: InvoicePrintData = sale
+      ? salesRecordToInvoicePrintData(sale)
+      : {
+        invNo: invoice.invoiceNo,
+        date: invoice.date,
+        patientId: patient.id,
+        patientName: patient.name,
+        phone: patient.phone || 'N/A',
+        ageGender: patient.ageGender || `${patient.age || '--'} / ${patient.gender || '--'}`,
+        address: patient.addr || patient.address || 'Local Area',
+        doctor: patient.doc || patient.doctor || 'Self Prescribed / OTC',
+        items: invoice.items,
+        subtotal: invoice.subtotal,
+        discountAmount: invoice.discountAmount,
+        discountPercent: invoice.discountPercent,
+        grandTotal: invoice.invoiceTotal,
+        paidAmount: Math.max(0, invoice.invoiceTotal - invoice.originalAmount),
+        dueAmount: invoice.originalAmount,
+        paymentMode: 'Due',
+      };
+    onPrintInvoice(printData);
+  };
+
+  const getInvoiceMedicineSample = (invoice: DueInvoiceSummary) => {
+    const names = [...new Set(invoice.items.map(item => item.name.trim()).filter(Boolean))];
+    const sample = names.slice(0, 2).join(', ');
+    const remaining = names.length - 2;
+    return remaining > 0 ? `${sample} +${remaining} more` : sample || 'Medicines';
   };
 
   const handleExportCSV = () => {
@@ -243,6 +323,15 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
                     <td className="p-3.5 text-center">
                       <div className="flex items-center justify-center gap-2">
                         <button
+                          onClick={() => handleOpenInvoices(p)}
+                          disabled={invoiceDialog?.patient.id === p.id && invoiceDialog.loading}
+                          title="View this patient's outstanding invoices"
+                          className="bg-primary/10 hover:bg-primary/20 disabled:opacity-50 text-primary border border-primary/30 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition backdrop-blur-sm cursor-pointer disabled:cursor-wait"
+                        >
+                          <Receipt className="w-3.5 h-3.5" />
+                          {invoiceDialog?.patient.id === p.id && invoiceDialog.loading ? 'Loading' : 'Invoices'}
+                        </button>
+                        <button
                           onClick={() => handleSendWhatsAppReminder(p)}
                           className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition backdrop-blur-sm cursor-pointer"
                         >
@@ -270,6 +359,77 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
           </table>
         </div>
       </div>
+
+      {invoiceDialog && (
+        <div className="fixed inset-0 z-50 bg-[var(--color-overlay)] backdrop-blur-md flex items-center justify-center p-4">
+          <div className="glass-panel rounded-3xl max-w-3xl w-full p-6 space-y-4 text-xs text-text max-h-[90vh] flex flex-col animate-in zoom-in-95">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-text">
+                  Outstanding Invoices — {invoiceDialog.patient.name}
+                </h3>
+                <p className="text-[11px] text-text-muted font-mono">
+                  {formatPatientId(invoiceDialog.patient.id)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInvoiceDialog(null)}
+                aria-label="Close outstanding invoices"
+                className="p-1.5 rounded-xl bg-surface hover:bg-bg text-text-muted hover:text-text transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto">
+              {invoiceDialog.loading ? (
+                <p className="p-6 text-center text-text-muted">Loading invoices...</p>
+              ) : invoiceDialog.error ? (
+                <p className="p-6 text-center text-danger">{invoiceDialog.error}</p>
+              ) : invoiceDialog.summary?.invoices.length ? (
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-bg text-text-muted font-bold border-b border-border text-[11px]">
+                    <tr>
+                      <th className="p-2.5">Invoice #</th>
+                      <th className="p-2.5">Date</th>
+                      <th className="p-2.5">Medicines</th>
+                      <th className="p-2.5 text-right">Remaining Due</th>
+                      <th className="p-2.5 text-center">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {invoiceDialog.summary.invoices.map(invoice => (
+                      <tr key={invoice.id}>
+                        <td className="p-2.5 font-mono font-bold text-primary">{invoice.invoiceNo}</td>
+                        <td className="p-2.5 font-mono text-text-muted">{invoice.date}</td>
+                        <td className="p-2.5 max-w-[14rem] break-words">{getInvoiceMedicineSample(invoice)}</td>
+                        <td className="p-2.5 text-right font-mono font-bold text-danger">
+                          {currencySymbol} {invoice.remainingAmount.toFixed(2)}
+                        </td>
+                        <td className="p-2.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handlePrintDueInvoice(invoiceDialog.patient, invoice)}
+                            className="px-2.5 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            View Invoice
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <p className="p-6 text-center text-text-muted">
+                  No outstanding invoices. Any remaining balance may be an unallocated legacy due.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

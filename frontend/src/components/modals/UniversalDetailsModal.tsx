@@ -31,6 +31,7 @@ import {
   DailyRegister,
   ExpenseRecord,
   InvoiceConfig,
+  InvoicePrintData,
   Medicine,
   OPDVisit,
   PatientDue,
@@ -38,6 +39,7 @@ import {
   SalesRecord,
 } from '../../types';
 import { getCurrencySymbol } from '../../utils/currency';
+import { salesRecordToInvoicePrintData } from '../../utils/exportCsv';
 import { formatPatientId, stripPatientIdPrefix } from '../../utils/patientUtils';
 import { formatExpiryMonthYear } from '../../utils/dateUtils';
 import { SearchClearButton } from '../SearchClearButton';
@@ -68,6 +70,7 @@ interface UniversalDetailsModalProps {
   expenses: ExpenseRecord[];
   selectedPatient?: PatientRecord | null;
   onSelectPatientById?: (patientId: string) => void;
+  onViewInvoice?: (invoice: InvoicePrintData) => void;
 }
 
 export const UniversalDetailsModal: React.FC<UniversalDetailsModalProps> = ({
@@ -81,11 +84,23 @@ export const UniversalDetailsModal: React.FC<UniversalDetailsModalProps> = ({
   dailyRegister,
   expenses,
   selectedPatient,
+  onViewInvoice,
 }) => {
   if (!type) return null;
 
   const currencySymbol = getCurrencySymbol(invoiceConfig?.currency);
   const [searchTerm, setSearchTerm] = useState('');
+  const getMedicineSample = (sale: SalesRecord) => {
+    const itemNames = sale.itemsDetail?.length
+      ? [...new Set(sale.itemsDetail.map(item => item.name.trim()).filter(Boolean))]
+      : (sale.items || sale.name || 'Medicines')
+          .split(/\s*[,;|]\s*/)
+          .map(name => name.trim())
+          .filter(Boolean);
+    const sample = itemNames.slice(0, 2).join(', ');
+    const remaining = itemNames.length - 2;
+    return remaining > 0 ? `${sample} +${remaining} more` : sample || 'Medicines';
+  };
 
   // 1. Short expiry list (<= 6 months from mid-2026, e.g. <= 2026-12)
   const expiringMeds = medicines
@@ -673,8 +688,21 @@ export const UniversalDetailsModal: React.FC<UniversalDetailsModalProps> = ({
                           patientSales.map(s => (
                             <tr key={s.id} className="hover:bg-surface transition">
                               <td className="p-2.5 font-mono text-text-muted">{s.date}</td>
-                              <td className="p-2.5 font-mono font-bold text-primary">{s.inv || s.invoiceNo || s.id}</td>
-                              <td className="p-2.5 text-text">{s.items || s.name}</td>
+                              <td className="p-2.5 font-mono font-bold text-primary">
+                                {onViewInvoice ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onViewInvoice(salesRecordToInvoicePrintData(s))}
+                                    className="hover:underline underline-offset-2 cursor-pointer"
+                                    title="View and print this invoice"
+                                  >
+                                    {s.inv || s.invoiceNo || s.id}
+                                  </button>
+                                ) : (
+                                  s.inv || s.invoiceNo || s.id
+                                )}
+                              </td>
+                              <td className="p-2.5 text-text max-w-[14rem] break-words">{getMedicineSample(s)}</td>
                               <td className="p-2.5 text-center font-mono text-[11px] text-text-muted">{s.mode}</td>
                               <td className="p-2.5 font-mono font-bold text-text text-right">
                                 {currencySymbol} {Number(s.amt || s.total || 0).toFixed(2)}
