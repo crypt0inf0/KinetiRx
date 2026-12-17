@@ -31,6 +31,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
   );
 
   if (!invoice) return null;
+  const isPaymentReceipt = Boolean(invoice.paymentReceipt);
 
   const handlePrint = () => {
     printInvoiceReceipt(config, invoice, format);
@@ -41,7 +42,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Invoice_${invoice.invNo}.html`;
+    a.download = `${invoice.paymentReceipt ? 'Payment_Bill' : 'Invoice'}_${invoice.invNo}.html`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -61,13 +62,15 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-bold text-text flex items-center gap-2">
-                <span>Tax Invoice Slip & PDF Preview</span>
+                <span>{isPaymentReceipt ? 'Payment Bill & Print Preview' : 'Tax Invoice Slip & PDF Preview'}</span>
                 <span className="text-[10px] bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-full font-mono border border-emerald-500/30">
                   {invoice.invNo}
                 </span>
               </h3>
               <p className="text-[11px] text-text-muted">
-                Official GST-compliant medical bill memo with complete itemization.
+                {isPaymentReceipt
+                  ? 'Original invoice details with the installment payment and remaining due balance.'
+                  : 'Official GST-compliant medical bill memo with complete itemization.'}
               </p>
             </div>
           </div>

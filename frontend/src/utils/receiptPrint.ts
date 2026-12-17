@@ -43,8 +43,9 @@ function buildThermalPreviousDueHtml(
       <div class="center bold">${esc(config.name)}</div>
       <div class="center small">${esc(config.addr)} | ${esc(config.phone)}</div>
       <div class="divider"></div>
-      <div class="bold">${isLegacy ? 'Opening Balance Settlement' : 'Previous Invoice Settlement'}</div>
+      <div class="bold">${isLegacy ? 'Opening Balance Settlement' : settlement.paymentBillNo ? 'Payment Bill' : 'Previous Invoice Settlement'}</div>
       <table>
+        ${settlement.paymentBillNo ? `<tr><td>Invoice#</td><td style="text-align:right;">${esc(settlement.paymentBillNo)}</td></tr>` : ''}
         <tr><td>${isLegacy ? 'Balance' : 'Inv#'}</td><td style="text-align:right;">${esc(settlement.invoiceNo)}</td></tr>
         ${settlement.date ? `<tr><td>Invoice Date</td><td style="text-align:right;">${esc(settlement.date)}</td></tr>` : ''}
         <tr><td>Settlement Date</td><td style="text-align:right;">${esc(invoice.date)}</td></tr>
@@ -57,11 +58,11 @@ function buildThermalPreviousDueHtml(
           ${settlement.discountAmount > 0
             ? `<tr><td>Discount</td><td style="text-align:right;">-${money(settlement.discountAmount)}</td></tr>`
             : ''}` : ''}
-        <tr><td>${isLegacy ? 'Balance before payment' : 'Original bill total'}</td><td style="text-align:right;">${money(settlement.invoiceTotal)}</td></tr>
+        <tr><td>${isLegacy ? 'Balance before payment' : 'Grand Total'}</td><td style="text-align:right;">${money(settlement.invoiceTotal)}</td></tr>
         ${!isLegacy ? `<tr><td>Paid at billing</td><td style="text-align:right;">${money(settlement.originalPaidAmount)}</td></tr>
           <tr><td>Due at billing</td><td style="text-align:right;">${money(settlement.originalDueAmount)}</td></tr>` : ''}
-        <tr class="bold"><td>Paid now</td><td style="text-align:right;">${money(settlement.amountPaid)}</td></tr>
-        <tr><td>Remaining balance</td><td style="text-align:right;">${money(settlement.remainingAmount)}</td></tr>
+        <tr class="bold"><td>${isLegacy ? 'Paid now' : 'Partial Paid'}</td><td style="text-align:right;">${money(settlement.amountPaid)}</td></tr>
+        <tr class="bold"><td>${isLegacy ? 'Remaining balance' : 'Due Balance'}</td><td style="text-align:right;">${money(settlement.remainingAmount)}</td></tr>
       </table>
     </section>`;
 }
@@ -89,8 +90,8 @@ function buildA4PreviousDueHtml(
           <div class="shop-sub">${esc(config.addr)} • ${esc(config.phone)}</div>
         </div>
         <div class="meta">
-          <div class="badge">${isLegacy ? 'Opening Balance Settlement' : 'Previous Invoice Settlement'}</div>
-          <div class="inv-no">${esc(settlement.invoiceNo)}</div>
+          <div class="badge">${isLegacy ? 'Opening Balance Settlement' : settlement.paymentBillNo ? 'Payment Bill' : 'Previous Invoice Settlement'}</div>
+          <div class="inv-no">${esc(settlement.paymentBillNo || settlement.invoiceNo)}</div>
         </div>
       </div>
       <div class="grid-2">
@@ -121,11 +122,11 @@ function buildA4PreviousDueHtml(
           ${settlement.discountAmount > 0
             ? `<div><span>Discount</span><span>- ${currencySymbol} ${settlement.discountAmount.toFixed(2)}</span></div>`
             : ''}` : ''}
-        <div><span>${isLegacy ? 'Balance before payment' : 'Original bill total'}</span><span>${currencySymbol} ${settlement.invoiceTotal.toFixed(2)}</span></div>
+        <div><span>${isLegacy ? 'Balance before payment' : 'Grand Total'}</span><span>${currencySymbol} ${settlement.invoiceTotal.toFixed(2)}</span></div>
         ${!isLegacy ? `<div><span>Paid at billing</span><span>${currencySymbol} ${settlement.originalPaidAmount.toFixed(2)}</span></div>
           <div><span>Due at billing</span><span>${currencySymbol} ${settlement.originalDueAmount.toFixed(2)}</span></div>` : ''}
-        <div><span>Paid now</span><span>${currencySymbol} ${settlement.amountPaid.toFixed(2)}</span></div>
-        <div><span>Remaining balance</span><span>${currencySymbol} ${settlement.remainingAmount.toFixed(2)}</span></div>
+        <div><span>${isLegacy ? 'Paid now' : 'Partial Paid'}</span><span>${currencySymbol} ${settlement.amountPaid.toFixed(2)}</span></div>
+        <div><span>${isLegacy ? 'Remaining balance' : 'Due Balance'}</span><span>${currencySymbol} ${settlement.remainingAmount.toFixed(2)}</span></div>
       </div>
     </div>`;
 }
@@ -153,6 +154,172 @@ export function formatInvoiceItemRate(item: InvoicePrintData['items'][number]): 
     : rate.toFixed(4);
 }
 
+function buildThermalPaymentReceiptHtml(
+  config: InvoiceConfig,
+  invoice: InvoicePrintData,
+  widthMm: 58 | 80,
+  receipt: NonNullable<InvoicePrintData['paymentReceipt']>
+): string {
+  const money = moneyFor(getCurrencySymbol(config.currency));
+  const licenseDetails = [
+    config.dl.trim() ? `DL No: ${esc(config.dl.trim())}` : '',
+    config.gst.trim() ? `GSTIN: ${esc(config.gst.trim())}` : '',
+  ].filter(Boolean).join(' | ');
+  const fontSize = widthMm === 58 ? '10.5px' : '11.5px';
+  const itemRows = invoice.items.map((item, index) => `
+    <tr><td colspan="3" style="padding-top:3px;">${index + 1}. ${esc(item.name)}</td></tr>
+    <tr>
+      <td style="color:#333;">${item.qty} x ${item.price.toFixed(2)}</td>
+      <td></td>
+      <td style="text-align:right;">${item.total.toFixed(2)}</td>
+    </tr>`).join('');
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Payment Bill ${esc(invoice.invNo)}</title>
+<style>
+  html { margin: 0; }
+  body { font-family: 'Courier New', Consolas, monospace; margin: 0; padding: 3mm; color: #000; width: ${widthMm}mm; box-sizing: border-box; font-size: ${fontSize}; line-height: 1.4; }
+  @page { size: ${widthMm}mm auto; margin: 0; }
+  @media print { html, body { width: ${widthMm}mm; } }
+  .center { text-align: center; }
+  .bold { font-weight: 700; }
+  .divider { border-top: 1px dashed #000; margin: 4px 0; }
+  .small { font-size: 9px; color: #333; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 1px 0; vertical-align: top; word-break: break-word; }
+  .receipt-page { break-inside: avoid; page-break-inside: avoid; }
+</style>
+</head>
+<body>
+  <section class="receipt-page">
+    <div class="center bold" style="font-size:${widthMm === 58 ? '12px' : '13px'};">${esc(config.name)}</div>
+    <div class="center bold">PAYMENT BILL</div>
+    <div class="center small">${esc(config.addr)}</div>
+    <div class="center small">Ph: ${esc(config.phone)}</div>
+    ${licenseDetails ? `<div class="center small">${licenseDetails}</div>` : ''}
+    <div class="divider"></div>
+    <table>
+      <tr><td>Invoice#</td><td style="text-align:right;">${esc(invoice.invNo)}</td></tr>
+      <tr><td>Original Inv#</td><td style="text-align:right;">${esc(receipt.originalInvoiceNo)}</td></tr>
+      <tr><td>Date</td><td style="text-align:right;">${esc(invoice.date)}</td></tr>
+      <tr><td>Patient</td><td style="text-align:right;">${esc(invoice.patientName)}</td></tr>
+      <tr><td>Patient ID</td><td style="text-align:right;">${esc(formatPatientId(invoice.patientId))}</td></tr>
+      <tr><td>Payment method</td><td style="text-align:right;">${esc(receipt.paymentMethod)}</td></tr>
+    </table>
+    <div class="divider"></div>
+    <table>${itemRows}</table>
+    <div class="divider"></div>
+    <table>
+      <tr><td>Sub-Total</td><td style="text-align:right;">${money(invoice.subtotal)}</td></tr>
+      ${getDiscountAmount(invoice) > 0
+        ? `<tr><td>Discount</td><td style="text-align:right;">-${money(getDiscountAmount(invoice))}</td></tr>`
+        : ''}
+      <tr class="bold"><td>Grand Total</td><td style="text-align:right;">${money(receipt.originalInvoiceTotal)}</td></tr>
+      <tr class="bold"><td>Partial Paid</td><td style="text-align:right;">${money(receipt.amountPaid)}</td></tr>
+      <tr class="bold"><td>Due Balance</td><td style="text-align:right;">${money(receipt.remainingDue)}</td></tr>
+    </table>
+    <div class="divider"></div>
+    <div class="center bold" style="margin-top:6px;">Thank You!</div>
+  </section>
+</body>
+</html>`;
+}
+
+function buildA4PaymentReceiptHtml(
+  config: InvoiceConfig,
+  invoice: InvoicePrintData,
+  receipt: NonNullable<InvoicePrintData['paymentReceipt']>
+): string {
+  const currencySymbol = getCurrencySymbol(config.currency);
+  const licenseDetails = [
+    config.dl.trim() ? `DL No: ${esc(config.dl.trim())}` : '',
+    config.gst.trim() ? `GSTIN: ${esc(config.gst.trim())}` : '',
+  ].filter(Boolean).join(' | ');
+  const itemRows = invoice.items.map((item, index) => `
+    <tr>
+      <td class="c">${index + 1}</td>
+      <td>${esc(item.name)}</td>
+      <td class="c">${item.qty}</td>
+      <td class="r">${currencySymbol} ${item.price.toFixed(2)}</td>
+      <td class="r">${currencySymbol} ${item.total.toFixed(2)}</td>
+    </tr>`).join('');
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Payment Bill ${esc(invoice.invNo)}</title>
+<style>
+  @page { size: A4 portrait; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 20px; color: #0f172a; font-size: 12px; line-height: 1.4; }
+  .receipt { max-width: 800px; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 8px; padding: 24px; }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #e2e8f0; padding-bottom: 16px; margin-bottom: 16px; gap: 16px; }
+  .shop-name { font-size: 18px; font-weight: 800; text-transform: uppercase; }
+  .sub { font-size: 11px; color: #475569; margin-top: 4px; }
+  .meta { text-align: right; }
+  .badge { display: inline-block; background: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-size: 11px; font-weight: 800; padding: 3px 10px; border-radius: 4px; }
+  .number { font-size: 14px; font-weight: 700; font-family: monospace; margin-top: 6px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px; margin-bottom: 16px; }
+  .label { font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+  th, td { padding: 6px; border-bottom: 1px solid #e2e8f0; }
+  th { text-align: left; background: #f8fafc; }
+  .c { text-align: center; }
+  .r { text-align: right; }
+  .totals { margin-left: auto; width: min(100%, 340px); font-family: monospace; }
+  .totals div { display: flex; justify-content: space-between; padding: 4px 0; }
+  .amount { border-top: 1px solid #cbd5e1; font-weight: 800; }
+</style>
+</head>
+<body>
+  <div class="receipt">
+    <div class="header">
+      <div>
+        <div class="shop-name">${esc(config.name)}</div>
+        ${licenseDetails ? `<div class="sub">${licenseDetails}</div>` : ''}
+        <div class="sub">${esc(config.addr)} • ${esc(config.phone)}</div>
+      </div>
+      <div class="meta">
+        <div class="badge">Payment Bill</div>
+        <div class="number">${esc(invoice.invNo)}</div>
+        <div class="sub">Date: ${esc(invoice.date)}</div>
+      </div>
+    </div>
+    <div class="grid">
+      <div>
+        <div class="label">Patient</div>
+        <div><strong>${esc(invoice.patientName)}</strong></div>
+        <div>Patient ID: ${esc(formatPatientId(invoice.patientId))}</div>
+        <div>Phone: ${esc(invoice.phone)}</div>
+      </div>
+      <div>
+        <div class="label">Payment Details</div>
+        <div>Original invoice: <strong>${esc(receipt.originalInvoiceNo)}</strong></div>
+        <div>Method: <strong>${esc(receipt.paymentMethod)}</strong></div>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th class="c">#</th><th>Medicine</th><th class="c">Qty</th><th class="r">Rate</th><th class="r">Total</th></tr></thead>
+      <tbody>${itemRows}</tbody>
+    </table>
+    <div class="totals">
+      <div><span>Sub-Total</span><span>${currencySymbol} ${invoice.subtotal.toFixed(2)}</span></div>
+      ${getDiscountAmount(invoice) > 0
+        ? `<div><span>Discount</span><span>- ${currencySymbol} ${getDiscountAmount(invoice).toFixed(2)}</span></div>`
+        : ''}
+      <div class="amount"><span>Grand Total</span><span>${currencySymbol} ${receipt.originalInvoiceTotal.toFixed(2)}</span></div>
+      <div class="amount"><span>Partial Paid</span><span>${currencySymbol} ${receipt.amountPaid.toFixed(2)}</span></div>
+      <div class="amount"><span>Due Balance</span><span>${currencySymbol} ${receipt.remainingDue.toFixed(2)}</span></div>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
 // Thermal receipts (58mm / 80mm) — self-contained HTML, no dependency on the
 // app's Tailwind stylesheet. Modeled on nodedr-pos's proven zero-setup
 // pattern: @page{size:<width>mm auto; margin:0}, box-sizing:border-box, and a
@@ -163,6 +330,10 @@ export function formatInvoiceItemRate(item: InvoicePrintData['items'][number]): 
 // (no driver, no app-side setup) render a correctly-sized slip via the
 // browser's native print dialog.
 function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widthMm: 58 | 80): string {
+  if (invoice.paymentReceipt) {
+    return buildThermalPaymentReceiptHtml(config, invoice, widthMm, invoice.paymentReceipt);
+  }
+
   const money = moneyFor(getCurrencySymbol(config.currency));
   const isReturn = Boolean(invoice.returnOfInvoiceNo);
   const invoiceHeading = resolveInvoiceHeading(config, isReturn);
@@ -269,6 +440,8 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
 // never loaded Tailwind, so borders/flex layout/colors silently dropped out
 // of the printed page). Rebuilt here from data with real CSS rules instead.
 function buildA4Html(config: InvoiceConfig, invoice: InvoicePrintData): string {
+  if (invoice.paymentReceipt) return buildA4PaymentReceiptHtml(config, invoice, invoice.paymentReceipt);
+
   const currencySymbol = getCurrencySymbol(config.currency);
   const isReturn = Boolean(invoice.returnOfInvoiceNo);
   const invoiceHeading = resolveInvoiceHeading(config, isReturn);

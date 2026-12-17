@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +49,18 @@ type saleInput struct {
 
 const saleColumns = `id, inv, invoice_no, date, cust, name, patient, patient_id, patient_ref, return_of_sale_id, return_of_invoice_no, phone, items, qty, amt, total, mode,
 	items_detail, subtotal, discount_amount, discount_percent, doctor, address, age_gender, paid_amount, due_amount, created_at, updated_at`
+
+func reserveSalesInvoiceNumber(ctx context.Context, tx pgx.Tx) (string, error) {
+	var number int64
+	if err := tx.QueryRow(ctx, `SELECT nextval('sales_invoice_number_seq')`).Scan(&number); err != nil {
+		return "", fmt.Errorf("failed to reserve sales invoice number: %w", err)
+	}
+	return formatSalesInvoiceNumber(number), nil
+}
+
+func formatSalesInvoiceNumber(number int64) string {
+	return fmt.Sprintf("INV-%d", number)
+}
 
 func scanSale(row pgx.Row) (models.SalesRecord, error) {
 	var s models.SalesRecord
@@ -168,6 +181,20 @@ func (d *Deps) CreateSale(c *gin.Context) {
 			httpx.Internal(c, "Failed to lock patient due account")
 			return
 		}
+	}
+	invoiceNo, err := reserveSalesInvoiceNumber(c.Request.Context(), tx)
+	if err != nil {
+		httpx.Internal(c, "Failed to reserve sales invoice number")
+		return
+	}
+	in.Inv = &invoiceNo
+	in.InvoiceNo = &invoiceNo
+	if in.PatientProfile != nil {
+		reason := "Regular Counter Purchase"
+		if in.DueAmount != nil && *in.DueAmount > 0.005 {
+			reason = fmt.Sprintf("Bill #%s Pending Dues", invoiceNo)
+		}
+		in.PatientProfile.Reason = &reason
 	}
 	patientProfileCreated := false
 	if in.PatientProfile != nil {
@@ -403,6 +430,14 @@ func (d *Deps) createReturnSale(c *gin.Context, in *saleInput) {
 			return
 		}
 	}
+
+	invoiceNo, err := reserveSalesInvoiceNumber(c.Request.Context(), tx)
+	if err != nil {
+		httpx.Internal(c, "Failed to reserve return invoice number")
+		return
+	}
+	in.Inv = &invoiceNo
+	in.InvoiceNo = &invoiceNo
 
 	id := in.ID
 	if id == "" {

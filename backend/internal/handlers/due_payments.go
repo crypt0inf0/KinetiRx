@@ -30,16 +30,19 @@ type duePaymentInput struct {
 }
 
 type dueInvoiceSummary struct {
-	ID              string                   `json:"id"`
-	InvoiceNo       string                   `json:"invoiceNo"`
-	Date            string                   `json:"date"`
-	OriginalAmount  float64                  `json:"originalAmount"`
-	InvoiceTotal    float64                  `json:"invoiceTotal"`
-	Subtotal        float64                  `json:"subtotal"`
-	DiscountAmount  float64                  `json:"discountAmount"`
-	DiscountPercent float64                  `json:"discountPercent"`
-	RemainingAmount float64                  `json:"remainingAmount"`
-	Items           []models.SalesItemDetail `json:"items"`
+	ID                  string                   `json:"id"`
+	InvoiceNo           string                   `json:"invoiceNo"`
+	Date                string                   `json:"date"`
+	OriginalAmount      float64                  `json:"originalAmount"`
+	InvoiceTotal        float64                  `json:"invoiceTotal"`
+	Subtotal            float64                  `json:"subtotal"`
+	DiscountAmount      float64                  `json:"discountAmount"`
+	DiscountPercent     float64                  `json:"discountPercent"`
+	RemainingAmount     float64                  `json:"remainingAmount"`
+	LatestPaymentBillNo string                   `json:"latestPaymentBillNo,omitempty"`
+	LatestPaymentAmount float64                  `json:"latestPaymentAmount,omitempty"`
+	LatestPaymentMethod string                   `json:"latestPaymentMethod,omitempty"`
+	Items               []models.SalesItemDetail `json:"items"`
 }
 
 type dueBillsSummary struct {
@@ -143,12 +146,23 @@ func (d *Deps) ListDueBills(c *gin.Context) {
 			COALESCE(s.total, s.amt, 0), COALESCE(s.subtotal, 0),
 			COALESCE(s.discount_amount, 0), COALESCE(s.discount_percent, 0),
 			s.items_detail,
+			COALESCE(latest_payment.bill_no, ''),
+			COALESCE(latest_payment.amount, 0),
+			COALESCE(latest_payment.method, ''),
 			i.original_amount - COALESCE(SUM(a.amount), 0) AS remaining_amount
 		FROM due_invoices i
 		JOIN sales_history s ON s.id = i.sale_id
 		LEFT JOIN due_payment_allocations a ON a.due_invoice_id = i.id
+		LEFT JOIN LATERAL (
+			SELECT allocation.bill_no, allocation.amount, payment.method
+			FROM due_payment_allocations allocation
+			JOIN due_payments payment ON payment.id = allocation.payment_id
+			WHERE allocation.due_invoice_id = i.id
+			ORDER BY allocation.installment_no DESC, allocation.id DESC
+			LIMIT 1
+		) latest_payment ON TRUE
 		WHERE i.patient_ref = $1
-		GROUP BY i.id, s.id
+		GROUP BY i.id, s.id, latest_payment.bill_no, latest_payment.amount, latest_payment.method
 		HAVING i.original_amount - COALESCE(SUM(a.amount), 0) > 0
 		ORDER BY i.invoice_date ASC, i.created_at ASC, i.id ASC
 	`, patientRef)
@@ -163,7 +177,8 @@ func (d *Deps) ListDueBills(c *gin.Context) {
 		if err := rows.Scan(
 			&invoice.ID, &invoice.InvoiceNo, &invoice.Date, &invoice.OriginalAmount,
 			&invoice.InvoiceTotal, &invoice.Subtotal, &invoice.DiscountAmount, &invoice.DiscountPercent,
-			&detailsJSON, &invoice.RemainingAmount,
+			&detailsJSON, &invoice.LatestPaymentBillNo, &invoice.LatestPaymentAmount,
+			&invoice.LatestPaymentMethod, &invoice.RemainingAmount,
 		); err != nil {
 			httpx.Internal(c, "Failed to read due invoice")
 			return
@@ -282,9 +297,11 @@ func applyDuePayment(
 		return models.DuePaymentReceipt{}, err
 	}
 	type validatedAllocation struct {
-		kind      string
-		invoiceID string
-		amount    float64
+		kind          string
+		invoiceID     string
+		installmentNo int64
+		billNo        string
+		amount        float64
 	}
 	validated := make([]validatedAllocation, 0, len(allocations))
 	total := 0.0
@@ -314,10 +331,11 @@ func applyDuePayment(
 			}
 		case "invoice":
 			var originalAmount float64
+			var invoiceNo string
 			err := tx.QueryRow(ctx,
-				`SELECT original_amount FROM due_invoices WHERE id = $1 AND patient_ref = $2 FOR UPDATE`,
+				`SELECT original_amount, invoice_no FROM due_invoices WHERE id = $1 AND patient_ref = $2 FOR UPDATE`,
 				allocation.InvoiceID, patientRef,
-			).Scan(&originalAmount)
+			).Scan(&originalAmount, &invoiceNo)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return models.DuePaymentReceipt{}, duePaymentConflict("a selected invoice was not found for this patient")
 			}
@@ -334,6 +352,22 @@ func applyDuePayment(
 			if allocation.Amount > originalAmount-alreadyPaid+0.005 {
 				return models.DuePaymentReceipt{}, duePaymentConflict("payment exceeds the selected invoice's remaining balance")
 			}
+			var installmentNo int64
+			if err := tx.QueryRow(ctx,
+				`SELECT COALESCE(MAX(installment_no), 0) + 1 FROM due_payment_allocations WHERE due_invoice_id = $1`,
+				allocation.InvoiceID,
+			).Scan(&installmentNo); err != nil {
+				return models.DuePaymentReceipt{}, fmt.Errorf("failed to number invoice payment: %w", err)
+			}
+			if strings.TrimSpace(invoiceNo) == "" {
+				invoiceNo = "INV-" + allocation.InvoiceID
+			}
+			validated = append(validated, validatedAllocation{
+				kind: allocation.Kind, invoiceID: allocation.InvoiceID, amount: allocation.Amount,
+				installmentNo: installmentNo, billNo: formatDuePaymentBillNo(invoiceNo, installmentNo),
+			})
+			total = roundCurrency(total + allocation.Amount)
+			continue
 		}
 		validated = append(validated, validatedAllocation{
 			kind: allocation.Kind, invoiceID: allocation.InvoiceID, amount: allocation.Amount,
@@ -366,9 +400,9 @@ func applyDuePayment(
 			continue
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO due_payment_allocations (payment_id, due_invoice_id, amount)
-			VALUES ($1, $2, $3)
-		`, paymentID, allocation.invoiceID, allocation.amount); err != nil {
+			INSERT INTO due_payment_allocations (payment_id, due_invoice_id, amount, installment_no, bill_no)
+			VALUES ($1, $2, $3, $4, $5)
+		`, paymentID, allocation.invoiceID, allocation.amount, allocation.installmentNo, allocation.billNo); err != nil {
 			return models.DuePaymentReceipt{}, fmt.Errorf("failed to record invoice payment allocation: %w", err)
 		}
 	}
@@ -376,7 +410,8 @@ func applyDuePayment(
 	allocationResults := make([]models.DuePaymentAllocationResult, 0, len(validated))
 	for _, allocation := range validated {
 		result := models.DuePaymentAllocationResult{
-			Kind: allocation.kind, InvoiceID: allocation.invoiceID, Amount: allocation.amount,
+			Kind: allocation.kind, InvoiceID: allocation.invoiceID, BillNo: allocation.billNo,
+			Amount: allocation.amount,
 		}
 		if allocation.kind == "legacy" {
 			if err := tx.QueryRow(ctx,
@@ -418,6 +453,10 @@ func applyDuePayment(
 	return models.DuePaymentReceipt{
 		ID: paymentID, PatientRef: patientRef, Amount: total, Balance: balance, Allocations: allocationResults,
 	}, nil
+}
+
+func formatDuePaymentBillNo(invoiceNo string, installmentNo int64) string {
+	return fmt.Sprintf("%s-%d", strings.TrimSpace(invoiceNo), installmentNo)
 }
 
 func outstandingDueBalance(ctx context.Context, tx pgx.Tx, patientRef string) (float64, error) {

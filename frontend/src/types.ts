@@ -175,6 +175,9 @@ export interface DueInvoiceSummary {
   discountAmount: number;
   discountPercent: number;
   remainingAmount: number;
+  latestPaymentBillNo?: string;
+  latestPaymentAmount?: number;
+  latestPaymentMethod?: string;
   items: Array<{
     name: string;
     qty: number;
@@ -203,7 +206,7 @@ export interface DuePaymentResult {
   patientRef: string;
   amount: number;
   balance: number;
-  allocations: Array<DuePaymentAllocation & { remainingAmount: number }>;
+  allocations: Array<DuePaymentAllocation & { billNo?: string; remainingAmount: number }>;
 }
 
 export interface ExpenseRecord {
@@ -379,6 +382,15 @@ export interface CartItem {
   returnableQty?: number;
 }
 
+export interface InvoicePaymentReceiptData {
+  originalInvoiceNo: string;
+  originalInvoiceTotal: number;
+  balanceBeforePayment: number;
+  amountPaid: number;
+  remainingDue: number;
+  paymentMethod: string;
+}
+
 export interface InvoicePrintData {
   invNo: string;
   date: string;
@@ -410,8 +422,10 @@ export interface InvoicePrintData {
   dueAmount: number;
   paymentMode: string;
   returnOfInvoiceNo?: string;
+  paymentReceipt?: InvoicePaymentReceiptData;
   previousDuePayments?: Array<{
     kind: 'invoice' | 'legacy';
+    paymentBillNo?: string;
     invoiceNo: string;
     date?: string;
     items: Array<{

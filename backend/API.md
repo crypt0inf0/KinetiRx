@@ -274,9 +274,16 @@ Permission: `pos` or `due-khata` (or `admin`).
 | POST | `/api/due-payments` | Record an audited payment against selected invoice(s) and/or legacy balance |
 
 `GET /api/due-bills` returns the legacy balance and open invoices with original
-and remaining amounts, original totals/discounts, and item details. Payment
-responses include each allocation's amount and authoritative remaining balance
-after payment. `POST /api/due-payments` requires explicit allocations:
+and remaining amounts, original totals/discounts, item details, and the most
+recent `latestPaymentBillNo`, `latestPaymentAmount`, and `latestPaymentMethod`
+when an invoice has been partially paid. Payment responses include each
+allocation's amount and authoritative remaining balance after payment. Invoice
+allocations also receive a durable `billNo` for the
+payment receipt: each payment against `INV-1` is numbered `INV-1-1`,
+`INV-1-2`, and so on, including the final payment. A payment allocated to
+multiple invoices receives one receipt number per invoice allocation. Legacy
+balance allocations do not have an original invoice to suffix. The
+`POST /api/due-payments` endpoint requires explicit allocations:
 
 ```json
 {
@@ -293,7 +300,8 @@ after payment. `POST /api/due-payments` requires explicit allocations:
 
 Each allocation must be positive, no greater than the selected remaining
 balance, and limited to two decimal places. Payments and allocations are
-append-only. The response includes the resulting aggregate balance.
+append-only. The response includes the resulting aggregate balance and, for
+invoice allocations, the receipt number.
 
 ---
 
@@ -306,6 +314,10 @@ sales records (e.g. a return), preserving an audit trail.
 | GET | `/api/sales?date=YYYY-MM-DD&patientId=...` | `daily-sales` or `pos` | List, optionally filtered |
 | GET | `/api/sales/:id` | `daily-sales` or `pos` | Get one sale |
 | POST | `/api/sales` | `pos` | Create a sale |
+
+New sales and returns receive server-assigned sequential invoice numbers
+(`INV-1`, `INV-2`, ...). Existing invoice numbers are preserved, and the
+sequence continues after any existing numbers matching `INV-N`.
 
 ```json
 {

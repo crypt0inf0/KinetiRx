@@ -14,6 +14,7 @@ import {
 import {
   DueBillsSummary,
   DueInvoiceSummary,
+  DuePaymentAllocation,
   InvoiceConfig,
   InvoicePrintData,
   PatientRecord,
@@ -42,6 +43,29 @@ interface DueKhataTabProps {
   shopPhone: string;
 }
 
+interface DueInvoiceDialogState {
+  patient: PatientRecord;
+  summary?: DueBillsSummary;
+  loading: boolean;
+  error?: string;
+  collectMode: boolean;
+  selectedAmounts: Record<string, number>;
+  paymentMethod: string;
+  collecting?: boolean;
+  collectionError?: string;
+  collectionNotice?: string;
+  paymentBills?: DuePaymentBill[];
+}
+
+interface DuePaymentBill {
+  invoice: DueInvoiceSummary;
+  billNo: string;
+  amountPaid: number;
+  balanceBeforePayment: number;
+  remainingDue: number;
+  paymentMethod: string;
+}
+
 export const DueKhataTab: React.FC<DueKhataTabProps> = ({
   invoiceConfig,
   patientsDue,
@@ -53,12 +77,7 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
   shopPhone,
 }) => {
   const [search, setSearch] = useState('');
-  const [invoiceDialog, setInvoiceDialog] = useState<{
-    patient: PatientRecord;
-    summary?: DueBillsSummary;
-    loading: boolean;
-    error?: string;
-  } | null>(null);
+  const [invoiceDialog, setInvoiceDialog] = useState<DueInvoiceDialogState | null>(null);
   const currencySymbol = getCurrencySymbol(invoiceConfig?.currency);
 
   const dueSearchIndex = useMemo(
@@ -101,41 +120,114 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
     window.open(url, '_blank');
   };
 
-  const handleCollectDue = async (patientId: string) => {
-    const p = patientsDue.find(item => item.id === patientId);
-    if (!p) return;
-
+  const handleOpenInvoices = async (patient: PatientRecord, collectMode = false) => {
+    setInvoiceDialog({
+      patient,
+      loading: true,
+      collectMode,
+      selectedAmounts: {},
+      paymentMethod: 'Cash',
+    });
     try {
-      const dueSummary = await dueBillingApi.list(patientId);
-      if (dueSummary.legacyBalance <= 0.005) {
-        alert(`There is no unallocated legacy balance for ${p.name}. Select invoice balances from POS when taking a payment.`);
-        return;
-      }
-
-      const method = prompt('Payment method (Cash, PhonePe / UPI, Card):', 'Cash');
-      if (!method?.trim()) return;
-      const collectedInput = prompt(
-        `Collect unallocated legacy balance for ${p.name} (up to ${currencySymbol}${dueSummary.legacyBalance.toFixed(2)}):`,
-        dueSummary.legacyBalance.toFixed(2)
+      const summary = await dueBillingApi.list(patient.id);
+      setInvoiceDialog(current =>
+        current?.patient.id === patient.id
+          ? { ...current, summary, loading: false }
+          : current
       );
-      if (collectedInput === null) return;
-      const amount = Number.parseFloat(collectedInput);
-      if (!Number.isFinite(amount) || amount <= 0 || amount > dueSummary.legacyBalance + 0.005) {
-        alert(`Enter an amount between ${currencySymbol}0.01 and ${currencySymbol}${dueSummary.legacyBalance.toFixed(2)}.`);
-        return;
-      }
+    } catch (error) {
+      setInvoiceDialog(current =>
+        current?.patient.id === patient.id
+          ? {
+            ...current,
+            loading: false,
+            error: error instanceof Error ? error.message : 'Could not load invoices.',
+          }
+          : current
+      );
+    }
+  };
 
+  const handleCollectSelected = async () => {
+    if (!invoiceDialog?.summary || !invoiceDialog.collectMode || invoiceDialog.collecting) return;
+
+    const { patient, summary, selectedAmounts, paymentMethod } = invoiceDialog;
+    const selectedIds = Object.keys(selectedAmounts);
+    if (selectedIds.length === 0) {
+      setInvoiceDialog(current =>
+        current?.patient.id === patient.id
+          ? { ...current, collectionError: 'Select at least one invoice or legacy balance to collect.' }
+          : current
+      );
+      return;
+    }
+
+    if (selectedIds.some(id => !Number.isFinite(selectedAmounts[id]) || selectedAmounts[id] <= 0)) {
+      setInvoiceDialog(current =>
+        current?.patient.id === patient.id
+          ? { ...current, collectionError: 'Enter a payment amount greater than zero for every selected balance.' }
+          : current
+      );
+      return;
+    }
+
+    const allocations: DuePaymentAllocation[] = selectedIds.map(id => {
+      const amount = selectedAmounts[id];
+      return id === 'legacy'
+        ? { kind: 'legacy', amount: Number(amount.toFixed(2)) }
+        : { kind: 'invoice', invoiceId: id, amount: Number(amount.toFixed(2)) };
+    });
+    if (allocations.length > 100) {
+      setInvoiceDialog(current =>
+        current?.patient.id === patient.id
+          ? { ...current, collectionError: 'Select no more than 100 balances in a single payment.' }
+          : current
+      );
+      return;
+    }
+
+    const invalidAllocation = allocations.find(allocation => {
+      const maximum = allocation.kind === 'legacy'
+        ? summary.legacyBalance
+        : summary.invoices.find(invoice => invoice.id === allocation.invoiceId)?.remainingAmount ?? 0;
+      return !Number.isFinite(allocation.amount) || allocation.amount <= 0 || allocation.amount > maximum + 0.005;
+    });
+    if (invalidAllocation) {
+      setInvoiceDialog(current =>
+        current?.patient.id === patient.id
+          ? { ...current, collectionError: 'Each payment amount must be greater than zero and no more than the selected balance.' }
+          : current
+      );
+      return;
+    }
+
+    const total = allocations.reduce((sum, allocation) => sum + allocation.amount, 0);
+    const selectedInvoiceNos = allocations
+      .filter(allocation => allocation.kind === 'invoice')
+      .map(allocation => summary.invoices.find(invoice => invoice.id === allocation.invoiceId)?.invoiceNo)
+      .filter(Boolean);
+    const selectionDescription = [
+      ...selectedInvoiceNos,
+      ...(allocations.some(allocation => allocation.kind === 'legacy') ? ['unallocated legacy balance'] : []),
+    ].join(', ');
+    if (!window.confirm(
+      `Collect ${currencySymbol}${total.toFixed(2)} from ${patient.name} using ${paymentMethod}?\nSelected: ${selectionDescription}`
+    )) return;
+
+    setInvoiceDialog(current =>
+      current?.patient.id === patient.id
+        ? { ...current, collecting: true, collectionError: undefined, collectionNotice: undefined }
+        : current
+    );
+    try {
       const result = await dueBillingApi.pay({
-        patientRef: patientId,
-        payment: {
-          method: method.trim(),
-          allocations: [{ kind: 'legacy', amount: Number(amount.toFixed(2)) }],
-        },
+        patientRef: patient.id,
+        payment: { method: paymentMethod, allocations },
       });
       const collectedDate = getTodayISODate();
       const updatePatients = (prev: PatientRecord[]) =>
         prev
-          .map(item => item.id === patientId
+          .map(item => item.id === patient.id
             ? {
               ...item,
               totalDue: result.balance,
@@ -147,28 +239,75 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
           .filter(item => item.totalDue > 0.005);
       if (setPatientsDueRaw) setPatientsDueRaw(updatePatients);
       else setPatientsDue(updatePatients);
-      alert(`Collected ${currencySymbol}${amount.toFixed(2)} from ${p.name}. Remaining balance: ${currencySymbol}${result.balance.toFixed(2)}.`);
-    } catch (error) {
-      alert(`Could not record this due payment. ${error instanceof Error ? error.message : ''}`);
-    }
-  };
 
-  const handleOpenInvoices = async (patient: PatientRecord) => {
-    setInvoiceDialog({ patient, loading: true });
-    try {
-      const summary = await dueBillingApi.list(patient.id);
+      const invoiceAllocations = new Map<string, number>();
+      const invoicePaymentBillNumbers = new Map<string, string>();
+      const invoicePaymentAmounts = new Map<string, number>();
+      result.allocations.forEach(allocation => {
+        if (allocation.kind === 'invoice' && allocation.invoiceId) {
+          invoiceAllocations.set(allocation.invoiceId, allocation.remainingAmount);
+          invoicePaymentAmounts.set(allocation.invoiceId, allocation.amount);
+          if (allocation.billNo) invoicePaymentBillNumbers.set(allocation.invoiceId, allocation.billNo);
+        }
+      });
+      const legacyAllocation = result.allocations.find(allocation => allocation.kind === 'legacy');
+      const remainingInvoices = summary.invoices
+        .map(invoice => {
+          const remainingAmount = invoiceAllocations.get(invoice.id);
+          return remainingAmount === undefined
+            ? invoice
+            : {
+              ...invoice,
+              latestPaymentBillNo: invoicePaymentBillNumbers.get(invoice.id) || invoice.latestPaymentBillNo,
+              latestPaymentAmount: invoicePaymentAmounts.get(invoice.id) ?? invoice.latestPaymentAmount,
+              latestPaymentMethod: invoicePaymentAmounts.has(invoice.id)
+                ? paymentMethod
+                : invoice.latestPaymentMethod,
+              remainingAmount,
+            };
+        })
+        .filter(invoice => invoice.remainingAmount > 0.005);
+      const updatedLegacyBalance = legacyAllocation?.remainingAmount ?? summary.legacyBalance;
+      const updatedSummary: DueBillsSummary = {
+        ...summary,
+        legacyBalance: updatedLegacyBalance,
+        invoices: remainingInvoices,
+        totalOutstanding: updatedLegacyBalance + remainingInvoices.reduce((sum, invoice) => sum + invoice.remainingAmount, 0),
+      };
+      const paymentBills: DuePaymentBill[] = [];
+      result.allocations.forEach(allocation => {
+        if (allocation.kind !== 'invoice' || !allocation.invoiceId || !allocation.billNo) return;
+        const invoice = summary.invoices.find(item => item.id === allocation.invoiceId);
+        if (!invoice) return;
+        paymentBills.push({
+          invoice,
+          billNo: allocation.billNo,
+          amountPaid: allocation.amount,
+          balanceBeforePayment: invoice.remainingAmount,
+          remainingDue: allocation.remainingAmount,
+          paymentMethod,
+        });
+      });
+
       setInvoiceDialog(current =>
         current?.patient.id === patient.id
-          ? { patient, summary, loading: false }
+          ? {
+            ...current,
+            summary: updatedSummary,
+            selectedAmounts: {},
+            collecting: false,
+            collectionNotice: `Collected ${currencySymbol}${result.amount.toFixed(2)}. Remaining balance: ${currencySymbol}${result.balance.toFixed(2)}.`,
+            paymentBills,
+          }
           : current
       );
     } catch (error) {
       setInvoiceDialog(current =>
         current?.patient.id === patient.id
           ? {
-            patient,
-            loading: false,
-            error: error instanceof Error ? error.message : 'Could not load invoices.',
+            ...current,
+            collecting: false,
+            collectionError: `Could not record this due payment. ${error instanceof Error ? error.message : ''}`,
           }
           : current
       );
@@ -176,8 +315,9 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
   };
 
   const handlePrintDueInvoice = (patient: PatientRecord, invoice: DueInvoiceSummary) => {
+    const invoiceNumber = invoice.invoiceNo.trim().toLowerCase();
     const sale = salesHistory.find(s =>
-      (s.inv || s.invoiceNo || '').trim().toLowerCase() === invoice.invoiceNo.trim().toLowerCase()
+      [s.inv, s.invoiceNo].some(number => number?.trim().toLowerCase() === invoiceNumber)
     );
     const printData: InvoicePrintData = sale
       ? salesRecordToInvoicePrintData(sale)
@@ -199,7 +339,55 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
         dueAmount: invoice.originalAmount,
         paymentMode: 'Due',
       };
+    if (invoice.latestPaymentBillNo && invoice.latestPaymentAmount !== undefined) {
+      const paymentMethod = invoice.latestPaymentMethod || 'Due';
+      printData.invNo = invoice.latestPaymentBillNo;
+      printData.subtotal = invoice.subtotal;
+      printData.discountAmount = invoice.discountAmount;
+      printData.discountPercent = invoice.discountPercent;
+      printData.grandTotal = invoice.invoiceTotal;
+      printData.paidAmount = invoice.latestPaymentAmount;
+      printData.dueAmount = invoice.remainingAmount;
+      printData.paymentMode = paymentMethod;
+      printData.paymentReceipt = {
+        originalInvoiceNo: invoice.invoiceNo,
+        originalInvoiceTotal: invoice.invoiceTotal,
+        balanceBeforePayment: invoice.remainingAmount + invoice.latestPaymentAmount,
+        amountPaid: invoice.latestPaymentAmount,
+        remainingDue: invoice.remainingAmount,
+        paymentMethod,
+      };
+    }
     onPrintInvoice(printData);
+  };
+
+  const handlePrintPaymentBill = (patient: PatientRecord, bill: DuePaymentBill) => {
+    onPrintInvoice({
+      invNo: bill.billNo,
+      date: getTodayISODate(),
+      patientId: patient.id,
+      patientName: patient.name,
+      phone: patient.phone || 'N/A',
+      ageGender: patient.ageGender || `${patient.age || '--'} / ${patient.gender || '--'}`,
+      address: patient.addr || patient.address || 'Local Area',
+      doctor: patient.doc || patient.doctor || 'Self Prescribed / OTC',
+      items: bill.invoice.items,
+      subtotal: bill.invoice.subtotal,
+      discountAmount: bill.invoice.discountAmount,
+      discountPercent: bill.invoice.discountPercent,
+      grandTotal: bill.invoice.invoiceTotal,
+      paidAmount: bill.amountPaid,
+      dueAmount: bill.remainingDue,
+      paymentMode: bill.paymentMethod,
+      paymentReceipt: {
+        originalInvoiceNo: bill.invoice.invoiceNo,
+        originalInvoiceTotal: bill.invoice.invoiceTotal,
+        balanceBeforePayment: bill.balanceBeforePayment,
+        amountPaid: bill.amountPaid,
+        remainingDue: bill.remainingDue,
+        paymentMethod: bill.paymentMethod,
+      },
+    });
   };
 
   const getInvoiceMedicineSample = (invoice: DueInvoiceSummary) => {
@@ -226,6 +414,17 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
     );
   };
 
+  const selectedDueTotal = invoiceDialog
+    ? Object.keys(invoiceDialog.selectedAmounts)
+      .reduce((sum, id) => sum + invoiceDialog.selectedAmounts[id], 0)
+    : 0;
+  const allInvoicesSelected = Boolean(
+    invoiceDialog?.summary?.invoices.length &&
+    invoiceDialog.summary.invoices.every(invoice =>
+      invoiceDialog.selectedAmounts[invoice.id] !== undefined
+    )
+  );
+
   return (
     <div className="space-y-6">
       {/* Header Bar */}
@@ -238,7 +437,7 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
             <span>Patient Due Register</span>
           </h3>
           <p className="text-xs text-text-muted mt-1">
-            Track customer balances and reminders. Select invoice balances in POS; this action collects only unallocated opening balances.
+            Track customer balances and reminders. Collect selected invoice balances or unallocated legacy dues and print the original bills.
           </p>
         </div>
 
@@ -338,8 +537,8 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
                           <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> Remind
                         </button>
                         <button
-                          onClick={() => handleCollectDue(p.id)}
-                          title="Collect unallocated opening balance"
+                          onClick={() => handleOpenInvoices(p, true)}
+                          title="Select and collect invoice or legacy balances"
                           className="bg-danger/15 hover:bg-danger/25 text-danger border border-danger/30 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition backdrop-blur-sm cursor-pointer"
                         >
                           <HandCoins className="w-3.5 h-3.5" /> Collect
@@ -366,7 +565,7 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div>
                 <h3 className="text-sm font-bold text-text">
-                  Outstanding Invoices — {invoiceDialog.patient.name}
+                  {invoiceDialog.collectMode ? 'Collect Due Balances' : 'Outstanding Invoices'} — {invoiceDialog.patient.name}
                 </h3>
                 <p className="text-[11px] text-text-muted font-mono">
                   {formatPatientId(invoiceDialog.patient.id)}
@@ -375,38 +574,167 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
               <button
                 type="button"
                 onClick={() => setInvoiceDialog(null)}
+                disabled={invoiceDialog.collecting}
                 aria-label="Close outstanding invoices"
-                className="p-1.5 rounded-xl bg-surface hover:bg-bg text-text-muted hover:text-text transition cursor-pointer"
+                className="p-1.5 rounded-xl bg-surface hover:bg-bg text-text-muted hover:text-text transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
+            {invoiceDialog.collectMode && invoiceDialog.summary && !invoiceDialog.loading && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label className="flex items-center gap-2 text-[11px] font-semibold">
+                    Payment method
+                    <select
+                      value={invoiceDialog.paymentMethod}
+                      disabled={invoiceDialog.collecting}
+                      onChange={event => setInvoiceDialog(current =>
+                        current ? { ...current, paymentMethod: event.target.value } : current
+                      )}
+                      className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-text"
+                    >
+                      <option value="Cash">Cash</option>
+                      <option value="PhonePe / UPI">PhonePe / UPI</option>
+                      <option value="Card">Card</option>
+                    </select>
+                  </label>
+                  {invoiceDialog.summary.invoices.length > 0 && (
+                    <label className="flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allInvoicesSelected}
+                        disabled={invoiceDialog.collecting}
+                        onChange={event => setInvoiceDialog(current => {
+                          if (!current?.summary) return current;
+                          const selectedAmounts = { ...current.selectedAmounts };
+                          current.summary.invoices.forEach(invoice => {
+                            if (event.target.checked) selectedAmounts[invoice.id] = invoice.remainingAmount;
+                            else delete selectedAmounts[invoice.id];
+                          });
+                          return { ...current, selectedAmounts, collectionError: undefined };
+                        })}
+                      />
+                      Select all outstanding invoices
+                    </label>
+                  )}
+                </div>
+
+                {invoiceDialog.summary.legacyBalance > 0.005 && (
+                  <label className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-bg/50 px-3 py-2">
+                    <input
+                      type="checkbox"
+                      checked={invoiceDialog.selectedAmounts.legacy !== undefined}
+                      disabled={invoiceDialog.collecting}
+                      onChange={event => setInvoiceDialog(current => {
+                        if (!current) return current;
+                        const selectedAmounts = { ...current.selectedAmounts };
+                        if (event.target.checked) selectedAmounts.legacy = current.summary?.legacyBalance ?? 0;
+                        else delete selectedAmounts.legacy;
+                        return { ...current, selectedAmounts, collectionError: undefined };
+                      })}
+                    />
+                    <span className="flex-1 font-semibold">
+                      Unallocated legacy balance
+                      <span className="ml-2 font-mono text-danger">
+                        {currencySymbol} {invoiceDialog.summary.legacyBalance.toFixed(2)}
+                      </span>
+                    </span>
+                    {invoiceDialog.selectedAmounts.legacy !== undefined && (
+                      <input
+                        aria-label="Amount of legacy balance to collect"
+                        type="number"
+                        min="0.01"
+                        max={invoiceDialog.summary.legacyBalance}
+                        step="0.01"
+                        value={invoiceDialog.selectedAmounts.legacy}
+                        disabled={invoiceDialog.collecting}
+                        onChange={event => {
+                          const value = Number.parseFloat(event.target.value) || 0;
+                          const maximum = invoiceDialog.summary?.legacyBalance ?? 0;
+                          const amount = Math.min(maximum, Math.max(0, value));
+                          setInvoiceDialog(current => current
+                            ? { ...current, selectedAmounts: { ...current.selectedAmounts, legacy: Number(amount.toFixed(2)) } }
+                            : current
+                          );
+                        }}
+                        className="w-28 rounded-lg border border-border bg-surface px-2 py-1.5 text-right font-mono text-text"
+                      />
+                    )}
+                  </label>
+                )}
+              </div>
+            )}
+
             <div className="overflow-y-auto">
               {invoiceDialog.loading ? (
                 <p className="p-6 text-center text-text-muted">Loading invoices...</p>
               ) : invoiceDialog.error ? (
-                <p className="p-6 text-center text-danger">{invoiceDialog.error}</p>
+                <p role="alert" className="p-6 text-center text-danger">{invoiceDialog.error}</p>
               ) : invoiceDialog.summary?.invoices.length ? (
                 <table className="w-full text-left text-xs">
                   <thead className="bg-bg text-text-muted font-bold border-b border-border text-[11px]">
                     <tr>
+                      {invoiceDialog.collectMode && <th className="p-2.5">Select</th>}
                       <th className="p-2.5">Invoice #</th>
                       <th className="p-2.5">Date</th>
                       <th className="p-2.5">Medicines</th>
                       <th className="p-2.5 text-right">Remaining Due</th>
-                      <th className="p-2.5 text-center">Action</th>
+                      {invoiceDialog.collectMode && <th className="p-2.5 text-right">Collect Amount</th>}
+                      <th className="p-2.5 text-center">View / Print</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
                     {invoiceDialog.summary.invoices.map(invoice => (
                       <tr key={invoice.id}>
-                        <td className="p-2.5 font-mono font-bold text-primary">{invoice.invoiceNo}</td>
+                        {invoiceDialog.collectMode && (
+                          <td className="p-2.5">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select invoice ${invoice.invoiceNo}`}
+                              checked={invoiceDialog.selectedAmounts[invoice.id] !== undefined}
+                              disabled={invoiceDialog.collecting}
+                              onChange={event => setInvoiceDialog(current => {
+                                if (!current) return current;
+                                const selectedAmounts = { ...current.selectedAmounts };
+                                if (event.target.checked) selectedAmounts[invoice.id] = invoice.remainingAmount;
+                                else delete selectedAmounts[invoice.id];
+                                return { ...current, selectedAmounts, collectionError: undefined };
+                              })}
+                            />
+                          </td>
+                        )}
+                        <td className="p-2.5 font-mono font-bold text-primary">
+                          {invoice.latestPaymentBillNo || invoice.invoiceNo}
+                        </td>
                         <td className="p-2.5 font-mono text-text-muted">{invoice.date}</td>
                         <td className="p-2.5 max-w-[14rem] break-words">{getInvoiceMedicineSample(invoice)}</td>
                         <td className="p-2.5 text-right font-mono font-bold text-danger">
                           {currencySymbol} {invoice.remainingAmount.toFixed(2)}
                         </td>
+                        {invoiceDialog.collectMode && (
+                          <td className="p-2.5">
+                            <input
+                              aria-label={`Amount to collect for invoice ${invoice.invoiceNo}`}
+                              type="number"
+                              min="0.01"
+                              max={invoice.remainingAmount}
+                              step="0.01"
+                              value={invoiceDialog.selectedAmounts[invoice.id] ?? ''}
+                              disabled={invoiceDialog.collecting || invoiceDialog.selectedAmounts[invoice.id] === undefined}
+                              onChange={event => {
+                                const value = Number.parseFloat(event.target.value) || 0;
+                                const amount = Math.min(invoice.remainingAmount, Math.max(0, value));
+                                setInvoiceDialog(current => current
+                                  ? { ...current, selectedAmounts: { ...current.selectedAmounts, [invoice.id]: Number(amount.toFixed(2)) } }
+                                  : current
+                                );
+                              }}
+                              className="w-24 rounded-lg border border-border bg-surface px-2 py-1.5 text-right font-mono text-text disabled:opacity-50"
+                            />
+                          </td>
+                        )}
                         <td className="p-2.5 text-center">
                           <button
                             type="button"
@@ -423,10 +751,57 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
                 </table>
               ) : (
                 <p className="p-6 text-center text-text-muted">
-                  No outstanding invoices. Any remaining balance may be an unallocated legacy due.
+                  {invoiceDialog.summary?.legacyBalance
+                    ? 'No outstanding invoices. The unallocated legacy balance is shown above.'
+                    : 'No outstanding balances found for this patient.'}
                 </p>
               )}
             </div>
+
+            {invoiceDialog.collectionError && (
+              <p role="alert" className="text-[11px] font-semibold text-danger">
+                {invoiceDialog.collectionError}
+              </p>
+            )}
+            {invoiceDialog.collectionNotice && (
+              <div role="status" className="space-y-2 rounded-xl border border-success/30 bg-success/10 p-3">
+                <p className="font-semibold text-success">{invoiceDialog.collectionNotice}</p>
+                {invoiceDialog.paymentBills && invoiceDialog.paymentBills.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-text-muted">View or print payment bills:</span>
+                    {invoiceDialog.paymentBills.map(bill => (
+                      <button
+                        key={bill.invoice.id}
+                        type="button"
+                        onClick={() => handlePrintPaymentBill(invoiceDialog.patient, bill)}
+                        className="px-2.5 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        {bill.billNo}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {invoiceDialog.collectMode && invoiceDialog.summary && !invoiceDialog.loading && !invoiceDialog.error && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+                <span className="font-semibold">
+                  Selected total:
+                  <span className="ml-2 font-mono">{currencySymbol} {selectedDueTotal.toFixed(2)}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCollectSelected}
+                  disabled={invoiceDialog.collecting || selectedDueTotal <= 0}
+                  className="px-4 py-2 bg-success hover:brightness-105 disabled:opacity-50 text-primary-foreground rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <HandCoins className="w-4 h-4" />
+                  {invoiceDialog.collecting ? 'Recording payment...' : 'Collect selected'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -190,3 +190,18 @@ func TestValidateDuePaymentRequiresExplicitValidAllocations(t *testing.T) {
 		})
 	}
 }
+
+func TestInvoiceAndPaymentBillNumbersAreSequential(t *testing.T) {
+	if got := formatSalesInvoiceNumber(1); got != "INV-1" {
+		t.Fatalf("formatSalesInvoiceNumber(1) = %q, want %q", got, "INV-1")
+	}
+	if got := formatSalesInvoiceNumber(2); got != "INV-2" {
+		t.Fatalf("formatSalesInvoiceNumber(2) = %q, want %q", got, "INV-2")
+	}
+	if got := formatDuePaymentBillNo("INV-1", 1); got != "INV-1-1" {
+		t.Fatalf("first installment bill number = %q, want %q", got, "INV-1-1")
+	}
+	if got := formatDuePaymentBillNo("INV-1", 2); got != "INV-1-2" {
+		t.Fatalf("second installment bill number = %q, want %q", got, "INV-1-2")
+	}
+}

@@ -952,7 +952,7 @@ export const POSTab: React.FC<POSTabProps> = ({
         ? 'PhonePe'
         : selectedPayMode;
     const dateStr = getTodayISODate();
-    const invNumber = `INV-${dateStr.replace(/-/g, '').slice(2)}-${String(Math.floor(100 + Math.random() * 900))}`;
+    let invNumber = `INV-${dateStr.replace(/-/g, '').slice(2)}-${String(Math.floor(100 + Math.random() * 900))}`;
 
     const formattedAgeGender = `${age ? age + ' Yrs' : '--'} / ${gender}`;
 
@@ -1057,6 +1057,15 @@ export const POSTab: React.FC<POSTabProps> = ({
             : undefined,
           newPatientProfile
         );
+        invNumber = savedSale.inv || savedSale.invoiceNo || invNumber;
+        invoiceData.invNo = invNumber;
+        newSaleRecord.inv = invNumber;
+        newSaleRecord.invoiceNo = invNumber;
+        if (newPatientProfile) {
+          newPatientProfile.reason = effectiveDue > 0
+            ? `Bill #${invNumber} Pending Dues`
+            : 'Regular Counter Purchase';
+        }
         if (newPatientProfile && savedSale.patientProfileCreated) {
           setPatientsRaw?.(previous => [newPatientProfile, ...previous.filter(patient => patient.id !== newPatientProfile.id)]);
         }
@@ -1071,6 +1080,7 @@ export const POSTab: React.FC<POSTabProps> = ({
               : undefined;
             return {
               kind: allocation.kind,
+              paymentBillNo: applied?.billNo,
               invoiceNo: allocation.kind === 'legacy'
                 ? 'Unallocated opening balance'
                 : invoice?.invoiceNo || 'Previous invoice',

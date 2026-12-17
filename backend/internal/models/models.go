@@ -148,6 +148,7 @@ type SalesRecord struct {
 type DuePaymentAllocationResult struct {
 	Kind            string  `json:"kind"`
 	InvoiceID       string  `json:"invoiceId,omitempty"`
+	BillNo          string  `json:"billNo,omitempty"`
 	Amount          float64 `json:"amount"`
 	RemainingAmount float64 `json:"remainingAmount"`
 }
