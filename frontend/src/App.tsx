@@ -207,6 +207,9 @@ const emptyInvoiceConfig: InvoiceConfig = {
   invoiceTitle: 'TAX INVOICE / CASH MEMO',
   showInvoiceTitle: false,
   showTerms: true,
+  printerType: 'thermal_80mm',
+  enabledPrinterFormats: ['thermal_80mm', 'thermal_58mm', 'a4'],
+  reviewBillBeforeCheckout: true,
 };
 
 export function App() {
@@ -595,6 +598,8 @@ export function App() {
         autoPurgeOldInvoices: false,
         logoUrl: '',
         printerType: 'thermal_80mm',
+        enabledPrinterFormats: ['thermal_80mm', 'thermal_58mm', 'a4'],
+        reviewBillBeforeCheckout: true,
         headerTheme: 'modern_minimal',
       };
       await invoiceConfigApi.put(newInvoiceConfig);

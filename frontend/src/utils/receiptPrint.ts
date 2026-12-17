@@ -1,17 +1,29 @@
-import { InvoiceConfig, InvoicePrintData } from '../types';
+import { InvoiceConfig, InvoicePrinterFormat, InvoicePrintData } from '../types';
 import { formatPatientId } from './patientUtils';
 import { escHtml as esc, printHtml } from './printUtils';
 import { getCurrencySymbol } from './currency';
 
-export type PrinterFormat = 'a4' | 'thermal_80mm' | 'thermal_58mm';
+export type PrinterFormat = InvoicePrinterFormat;
+
+const PRINTER_FORMATS: PrinterFormat[] = ['thermal_80mm', 'thermal_58mm', 'a4'];
+
+function isPrinterFormat(value: string): value is PrinterFormat {
+  return PRINTER_FORMATS.some(format => format === value);
+}
+
+export function resolveEnabledPrinterFormats(config: InvoiceConfig): PrinterFormat[] {
+  const configuredFormats = config.enabledPrinterFormats;
+  if (!Array.isArray(configuredFormats)) return [...PRINTER_FORMATS];
+  const enabledFormats = PRINTER_FORMATS.filter(format => configuredFormats.includes(format));
+  return enabledFormats.length > 0 ? enabledFormats : [...PRINTER_FORMATS];
+}
 
 export function resolvePrinterFormat(config: InvoiceConfig, override?: PrinterFormat): PrinterFormat {
-  if (override) return override;
+  const enabledFormats = resolveEnabledPrinterFormats(config);
+  if (override && enabledFormats.includes(override)) return override;
   const configured = config.printerType;
-  if (configured === 'a4' || configured === 'thermal_80mm' || configured === 'thermal_58mm') {
-    return configured;
-  }
-  return 'thermal_80mm';
+  if (configured && isPrinterFormat(configured) && enabledFormats.includes(configured)) return configured;
+  return enabledFormats[0] || 'thermal_80mm';
 }
 
 function moneyFor(currencySymbol: string) {

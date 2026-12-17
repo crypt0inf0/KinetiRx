@@ -1,7 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Download, Eye, FileText, Image as ImageIcon, Printer, Sparkles, X } from 'lucide-react';
 import { InvoiceConfig, InvoicePrintData } from '../../types';
-import { buildInvoiceHtml, PrinterFormat, printInvoiceReceipt, resolvePrinterFormat } from '../../utils/receiptPrint';
+import {
+  buildInvoiceHtml,
+  PrinterFormat,
+  printInvoiceReceipt,
+  resolveEnabledPrinterFormats,
+  resolvePrinterFormat,
+} from '../../utils/receiptPrint';
 
 interface InvoicePrintModalProps {
   invoice: InvoicePrintData | null;
@@ -21,9 +27,17 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
   config,
 }) => {
   const [format, setFormat] = useState<PrinterFormat>(() => resolvePrinterFormat(config));
+  const availableFormatOptions = useMemo(() => {
+    const enabledFormats = resolveEnabledPrinterFormats(config);
+    return FORMAT_OPTIONS.filter(option => enabledFormats.includes(option.value));
+  }, [config.enabledPrinterFormats]);
 
   // Option: Show Clean Bill Invoice Only (Pure Slip Mode)
   const [cleanInvoiceOnly, setCleanInvoiceOnly] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (invoice) setFormat(resolvePrinterFormat(config));
+  }, [invoice, config]);
 
   const previewHtml = useMemo(
     () => (invoice ? buildInvoiceHtml(config, invoice, format) : ''),
@@ -105,7 +119,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-[11px] font-semibold text-text-muted">Print As:</span>
           <div className="flex items-center gap-1 p-1 bg-bg rounded-xl border border-border">
-            {FORMAT_OPTIONS.map(opt => (
+            {availableFormatOptions.map(opt => (
               <button
                 key={opt.value}
                 type="button"
@@ -165,7 +179,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
               className="btn text-primary-foreground bg-success border border-success hover:brightness-105"
             >
               <Printer className="w-4 h-4" />
-              <span>Print {FORMAT_OPTIONS.find(o => o.value === format)?.label}</span>
+              <span>Print {availableFormatOptions.find(o => o.value === format)?.label}</span>
             </button>
           </div>
         </div>

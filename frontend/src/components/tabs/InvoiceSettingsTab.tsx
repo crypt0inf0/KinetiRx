@@ -34,7 +34,13 @@ import {
   formatWhatsAppPhone,
   salesRecordToInvoicePrintData,
 } from '../../utils/exportCsv';
-import { PrinterFormat, resolveInvoiceTerms, resolvePrinterFormat, resolveWhatsAppGroupLink } from '../../utils/receiptPrint';
+import {
+  PrinterFormat,
+  resolveEnabledPrinterFormats,
+  resolveInvoiceTerms,
+  resolvePrinterFormat,
+  resolveWhatsAppGroupLink,
+} from '../../utils/receiptPrint';
 import { CURRENCY_OPTIONS, getCurrencySymbol } from '../../utils/currency';
 import { isPuterOcrEnabled, setPuterOcrEnabled } from '../../utils/puterOcr';
 import { AIProviderPanel } from '../AIProviderPanel';
@@ -71,8 +77,12 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
     invoiceTitle: invoiceConfig.invoiceTitle || 'TAX INVOICE / CASH MEMO',
     showInvoiceTitle: invoiceConfig.showInvoiceTitle ?? Boolean(invoiceConfig.gst.trim()),
     showTerms: invoiceConfig.showTerms ?? true,
+    reviewBillBeforeCheckout: invoiceConfig.reviewBillBeforeCheckout ?? true,
+    enabledPrinterFormats: resolveEnabledPrinterFormats(invoiceConfig),
+    printerType: resolvePrinterFormat(invoiceConfig),
   }));
   const currencySymbol = getCurrencySymbol(invoiceConfig.currency);
+  const enabledPrinterFormats = resolveEnabledPrinterFormats(formData);
   const [purgeNotice, setPurgeNotice] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [puterOcrEnabled, setPuterOcrEnabledState] = useState<boolean>(isPuterOcrEnabled());
@@ -130,6 +140,22 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
   const [activeDatePreset, setActiveDatePreset] = useState<string>('all');
 
   const retentionMonths = formData.retentionMonths || 6;
+
+  const handlePrinterFormatToggle = (format: PrinterFormat, enabled: boolean) => {
+    setFormData(previous => {
+      const currentFormats = resolveEnabledPrinterFormats(previous);
+      const nextFormats = enabled
+        ? [...currentFormats, format]
+        : currentFormats.filter(current => current !== format);
+      if (nextFormats.length === 0) return previous;
+      const nextDefault = resolvePrinterFormat({ ...previous, enabledPrinterFormats: nextFormats });
+      return {
+        ...previous,
+        enabledPrinterFormats: nextFormats,
+        printerType: nextDefault,
+      };
+    });
+  };
 
   // Calculate cutoff date based on retention months (3, 6, or 12 months)
   const getCutoffDate = (months: number) => {
@@ -974,6 +1000,36 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
               </select>
             </div>
 
+            <div className="md:col-span-2">
+              <label className="font-medium text-text-muted block mb-2">
+                Print formats available at checkout
+              </label>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {PRINTER_FORMAT_OPTIONS.map(option => (
+                  <label
+                    key={option.value}
+                    className="flex items-start gap-2 rounded-xl border border-border bg-bg/50 p-3 text-xs"
+                  >
+                    <input
+                      type="checkbox"
+                      id={`inv-cfg-format-${option.value}`}
+                      checked={enabledPrinterFormats.includes(option.value)}
+                      disabled={enabledPrinterFormats.length === 1 && enabledPrinterFormats.includes(option.value)}
+                      onChange={event => handlePrinterFormatToggle(option.value, event.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-primary"
+                    />
+                    <span>
+                      <span className="block font-semibold text-text">{option.label}</span>
+                      <span className="mt-0.5 block text-[10px] text-text-muted">{option.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <p className="mt-1 text-[10px] text-text-muted">
+                Only enabled formats appear in the bill print preview. Keep at least one format enabled.
+              </p>
+            </div>
+
             <div>
               <label className="font-medium text-text-muted block mb-1 flex items-center gap-1.5">
                 <Printer className="w-3.5 h-3.5 text-primary" />
@@ -985,7 +1041,7 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
                 onChange={e => setFormData({ ...formData, printerType: e.target.value as PrinterFormat })}
                 className="w-full p-2.5 bg-surface border border-border rounded-xl text-text outline-none focus:border-primary font-medium"
               >
-                {PRINTER_FORMAT_OPTIONS.map(opt => (
+                {PRINTER_FORMAT_OPTIONS.filter(opt => enabledPrinterFormats.includes(opt.value)).map(opt => (
                   <option key={opt.value} value={opt.value} className="bg-surface text-text">
                     {opt.label}
                   </option>
@@ -993,8 +1049,29 @@ export const InvoiceSettingsTab: React.FC<InvoiceSettingsTabProps> = ({
               </select>
               <p className="text-[10px] text-text-muted mt-1">
                 {PRINTER_FORMAT_OPTIONS.find(o => o.value === resolvePrinterFormat(formData))?.hint}
-                {' '}— can be overridden per-bill from the print preview.
+                {' '}— selected automatically when a bill is opened.
               </p>
+            </div>
+
+            <div className="md:col-span-2 rounded-xl border border-border bg-bg/50 p-3">
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  id="inv-cfg-review-bill-before-checkout"
+                  checked={formData.reviewBillBeforeCheckout !== false}
+                  onChange={event => setFormData({
+                    ...formData,
+                    reviewBillBeforeCheckout: event.target.checked,
+                  })}
+                  className="mt-0.5 h-4 w-4 accent-primary"
+                />
+                <span>
+                  <span className="block font-semibold text-text">Review bill before generation</span>
+                  <span className="mt-0.5 block text-[10px] text-text-muted">
+                    When disabled, the POS button generates the bill directly and opens the print preview.
+                  </span>
+                </span>
+              </label>
             </div>
 
             <div className="md:col-span-2">

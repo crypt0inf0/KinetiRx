@@ -289,6 +289,7 @@ export const POSTab: React.FC<POSTabProps> = ({
   const [payMode, setPayMode] = useState<string>('Cash');
   const [customPayMode, setCustomPayMode] = useState('');
   const [paidAmt, setPaidAmt] = useState<number | ''>('');
+  const reviewBillBeforeCheckout = invoiceConfig.reviewBillBeforeCheckout !== false;
   const [isBillPreviewOpen, setIsBillPreviewOpen] = useState(false);
   const [lastGeneratedInvoice, setLastGeneratedInvoice] = useState<InvoicePrintData | null>(null);
   const [checkoutSuccessMsg, setCheckoutSuccessMsg] = useState<string | null>(null);
@@ -2506,11 +2507,18 @@ export const POSTab: React.FC<POSTabProps> = ({
             <button
               id="btn-review-bill"
               type="button"
-              onClick={handleOpenBillPreview}
-              className="w-full btn text-primary-foreground bg-success border border-success hover:brightness-105 py-2 rounded-xl text-[10px] shadow-lg"
+              onClick={reviewBillBeforeCheckout ? handleOpenBillPreview : () => void handleGenerateBill()}
+              disabled={isGeneratingBill}
+              className="w-full btn text-primary-foreground bg-success border border-success hover:brightness-105 py-2 rounded-xl text-[10px] shadow-lg disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <FileText className="w-3.5 h-3.5" />
-              <span>View Bill</span>
+              {reviewBillBeforeCheckout
+                ? <FileText className="w-3.5 h-3.5" />
+                : <Printer className="w-3.5 h-3.5" />}
+              <span>
+                {reviewBillBeforeCheckout
+                  ? 'View Bill'
+                  : returnOfSaleId ? 'Generate Return & Print' : 'Generate & Print Bill'}
+              </span>
             </button>
 
             <button

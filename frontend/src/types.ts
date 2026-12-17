@@ -348,8 +348,12 @@ export interface InvoiceConfig {
   pharmacist?: string;
   currency?: string;
   printerType?: string;
+  enabledPrinterFormats?: InvoicePrinterFormat[];
+  reviewBillBeforeCheckout?: boolean;
   headerTheme?: string;
 }
+
+export type InvoicePrinterFormat = 'a4' | 'thermal_80mm' | 'thermal_58mm';
 
 export interface CartItem {
   cartId: string;

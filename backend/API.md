@@ -695,12 +695,18 @@ needs this to print invoices); `PUT` requires `invoice-settings` permission.
   "logoUrl": "string | null", "retentionMonths": 6, "retentionPolicyNotice": "string | null",
   "autoPurgeOldInvoices": true, "lastPurgeDate": "string | null",
   "director": "string | null", "pharmacist": "string | null", "currency": "string | null",
-  "printerType": "string | null", "headerTheme": "string | null", "updatedAt": "..."
+  "printerType": "thermal_80mm | thermal_58mm | a4",
+  "enabledPrinterFormats": ["thermal_80mm", "thermal_58mm", "a4"],
+  "reviewBillBeforeCheckout": true, "headerTheme": "string | null", "updatedAt": "..."
 }
 ```
 `showInvoiceTitle` defaults to true when a GSTIN is configured and false when it is blank;
 `showTerms` and `showWaGroup` default to true. All invoice business/contact fields may be blank.
 Visibility settings can be explicitly enabled or disabled in Invoice & WhatsApp Settings.
+`enabledPrinterFormats` controls which print formats appear in the POS print preview;
+`printerType` must be one of those enabled formats. `reviewBillBeforeCheckout`
+controls whether the POS first opens the bill review screen or directly generates
+the bill and opens its print preview.
 
 ---
 
