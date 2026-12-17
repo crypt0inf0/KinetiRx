@@ -243,6 +243,11 @@ Permission: `due-khata`.
 | PUT | `/api/due-khata/:id` | Full update |
 | DELETE | `/api/due-khata/:id` | Delete |
 
+Bill-specific balances and payment allocations are recorded separately from
+the aggregate Due-Khata row. Balances that existed before migration `0018`
+remain an **unallocated opening balance**; the system does not guess which
+historical invoice they belong to.
+
 ```json
 {
   "id": "string",
@@ -257,6 +262,37 @@ Permission: `due-khata`.
   "createdAt": "...", "updatedAt": "..."
 }
 ```
+
+### Bill-wise balances and payments
+
+Permission: `pos` or `due-khata` (or `admin`).
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/due-bills?patientRef=...` | List a patient's open invoices and unallocated opening balance |
+| POST | `/api/due-payments` | Record an audited payment against selected invoice(s) and/or legacy balance |
+
+`GET /api/due-bills` returns the legacy balance and open invoices with original
+and remaining amounts, original totals/discounts, and item details. Payment
+responses include each allocation's amount and authoritative remaining balance
+after payment. `POST /api/due-payments` requires explicit allocations:
+
+```json
+{
+  "patientRef": "patient-or-due-entry-id",
+  "payment": {
+    "method": "Cash",
+    "allocations": [
+      { "kind": "invoice", "invoiceId": "due-invoice-id", "amount": 25.00 },
+      { "kind": "legacy", "amount": 10.00 }
+    ]
+  }
+}
+```
+
+Each allocation must be positive, no greater than the selected remaining
+balance, and limited to two decimal places. Payments and allocations are
+append-only. The response includes the resulting aggregate balance.
 
 ---
 
@@ -280,6 +316,7 @@ sales records (e.g. a return), preserving an audit trail.
   "name": "string | null",
   "patient": "string | null",
   "patientId": "string | null (FK -> patients.id, ON DELETE SET NULL)",
+  "patientRef": "string | optional (stable patient/due-khata reference for bill-wise balances)",
   "returnOfSaleId": "string | null (original sale id for a return/exchange)",
   "returnOfInvoiceNo": "string | null",
   "phone": "string | null",
@@ -308,9 +345,24 @@ sales records (e.g. a return), preserving an audit trail.
   "ageGender": "string | null",
   "paidAmount": 0,
   "dueAmount": 0,
+  "duePayment": {
+    "method": "Cash",
+    "allocations": [
+      { "kind": "invoice", "invoiceId": "due-invoice-id", "amount": 25.00 }
+    ]
+  },
   "createdAt": "...", "updatedAt": "..."
 }
 ```
+
+`duePayment` is optional and is applied in the same transaction as the new
+sale. A selected payment failure rolls back the sale as well. A new sale with
+a positive `dueAmount` and `patientRef` automatically creates a bill-wise
+balance. The sale's own paid/due amounts remain specific to that invoice;
+payments against previous invoices are stored in the separate payment ledger.
+On successful checkout, the sale response includes a transient `duePayment`
+receipt with the selected allocations and their remaining balances; this
+receipt is not part of later sale-history reads.
 If `patientId` is supplied but doesn't reference an existing patient, the
 insert fails with `409 conflict` (foreign key violation).
 

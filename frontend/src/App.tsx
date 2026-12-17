@@ -817,10 +817,11 @@ export function App() {
                 salesHistory={salesHistory}
                 setSalesHistory={setSalesHistory}
                 setSalesHistoryRaw={setSalesHistoryRaw}
-                createSale={sale => salesApi.create(sale)}
+                createSale={(sale, duePayment) => salesApi.create(sale, duePayment)}
                 dailyRegister={dailyRegister}
                 setDailyRegister={setDailyRegister}
                 patientsDue={patientsDue}
+                setPatientsDueRaw={setPatientsDueRaw}
                 setPatientsDue={
                   currentUser.role === 'admin' || currentUser.permissions.includes('due-khata')
                     ? setPatientsDue
@@ -862,6 +863,7 @@ export function App() {
                 invoiceConfig={invoiceConfig}
                 patientsDue={patientsDue}
                 setPatientsDue={setPatientsDue}
+                setPatientsDueRaw={setPatientsDueRaw}
                 shopName={invoiceConfig.name}
                 shopPhone={invoiceConfig.phone}
               />

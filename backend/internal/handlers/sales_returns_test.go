@@ -125,3 +125,68 @@ func TestNormalizeReturnSaleTotalsRejectsSettlementOppositeToBalance(t *testing.
 		t.Fatal("normalizeReturnSaleTotals() accepted a positive payment against a refund")
 	}
 }
+
+func TestValidateDuePaymentRequiresExplicitValidAllocations(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   *duePaymentInput
+		wantErr bool
+	}{
+		{
+			name: "invoice and legacy allocations",
+			input: &duePaymentInput{
+				Method: "Cash",
+				Allocations: []duePaymentAllocationInput{
+					{Kind: "invoice", InvoiceID: "due-1", Amount: 12.5},
+					{Kind: "legacy", Amount: 4},
+				},
+			},
+		},
+		{
+			name: "duplicate invoice",
+			input: &duePaymentInput{
+				Method: "Cash",
+				Allocations: []duePaymentAllocationInput{
+					{Kind: "invoice", InvoiceID: "due-1", Amount: 5},
+					{Kind: "invoice", InvoiceID: "due-1", Amount: 2},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "fractional paise",
+			input: &duePaymentInput{
+				Method: "Cash",
+				Allocations: []duePaymentAllocationInput{
+					{Kind: "legacy", Amount: 1.005},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name:    "no allocations",
+			input:   &duePaymentInput{Method: "Cash"},
+			wantErr: true,
+		},
+		{
+			name: "total exceeds supported amount",
+			input: &duePaymentInput{
+				Method: "Cash",
+				Allocations: []duePaymentAllocationInput{
+					{Kind: "invoice", InvoiceID: "due-1", Amount: 999999999999.99},
+					{Kind: "invoice", InvoiceID: "due-2", Amount: 0.01},
+				},
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateDuePayment(tt.input)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("validateDuePayment() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}

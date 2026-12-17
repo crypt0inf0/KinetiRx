@@ -22,6 +22,114 @@ function getDiscountAmount(invoice: InvoicePrintData): number {
   return invoice.discountAmount ?? invoice.subtotal * (invoice.discountPercent / 100);
 }
 
+type PreviousDuePayment = NonNullable<InvoicePrintData['previousDuePayments']>[number];
+
+function buildThermalPreviousDueHtml(
+  config: InvoiceConfig,
+  invoice: InvoicePrintData,
+  settlement: PreviousDuePayment,
+  money: (amount: number) => string
+): string {
+  const itemRows = settlement.items.map(item => `
+    <tr><td colspan="3" style="padding-top:3px;">${esc(item.name)}</td></tr>
+    <tr>
+      <td style="color:#333;">${item.qty} x ${item.price.toFixed(2)}</td>
+      <td></td>
+      <td style="text-align:right;">${item.total.toFixed(2)}</td>
+    </tr>`).join('');
+  const isLegacy = settlement.kind === 'legacy';
+  return `
+    <section class="previous-settlement">
+      <div class="center bold">${esc(config.name)}</div>
+      <div class="center small">${esc(config.addr)} | ${esc(config.phone)}</div>
+      <div class="divider"></div>
+      <div class="bold">${isLegacy ? 'Opening Balance Settlement' : 'Previous Invoice Settlement'}</div>
+      <table>
+        <tr><td>${isLegacy ? 'Balance' : 'Inv#'}</td><td style="text-align:right;">${esc(settlement.invoiceNo)}</td></tr>
+        ${settlement.date ? `<tr><td>Invoice Date</td><td style="text-align:right;">${esc(settlement.date)}</td></tr>` : ''}
+        <tr><td>Settlement Date</td><td style="text-align:right;">${esc(invoice.date)}</td></tr>
+        <tr><td>Patient</td><td style="text-align:right;">${esc(invoice.patientName)}</td></tr>
+      </table>
+      <div class="divider"></div>
+      ${itemRows ? `<table>${itemRows}</table>` : '<div class="small">No original invoice item details available.</div>'}
+      <table class="totals">
+        ${!isLegacy ? `<tr><td>Sub-Total</td><td style="text-align:right;">${money(settlement.subtotal)}</td></tr>
+          ${settlement.discountAmount > 0
+            ? `<tr><td>Discount</td><td style="text-align:right;">-${money(settlement.discountAmount)}</td></tr>`
+            : ''}` : ''}
+        <tr><td>${isLegacy ? 'Balance before payment' : 'Original bill total'}</td><td style="text-align:right;">${money(settlement.invoiceTotal)}</td></tr>
+        ${!isLegacy ? `<tr><td>Paid at billing</td><td style="text-align:right;">${money(settlement.originalPaidAmount)}</td></tr>
+          <tr><td>Due at billing</td><td style="text-align:right;">${money(settlement.originalDueAmount)}</td></tr>` : ''}
+        <tr class="bold"><td>Paid now</td><td style="text-align:right;">${money(settlement.amountPaid)}</td></tr>
+        <tr><td>Remaining balance</td><td style="text-align:right;">${money(settlement.remainingAmount)}</td></tr>
+      </table>
+    </section>`;
+}
+
+function buildA4PreviousDueHtml(
+  config: InvoiceConfig,
+  invoice: InvoicePrintData,
+  settlement: PreviousDuePayment,
+  currencySymbol: string
+): string {
+  const itemRows = settlement.items.map((item, index) => `
+    <tr>
+      <td class="c">${index + 1}</td>
+      <td>${esc(item.name)}</td>
+      <td class="c">${item.qty}</td>
+      <td class="r">${currencySymbol} ${item.price.toFixed(2)}</td>
+      <td class="r">${currencySymbol} ${item.total.toFixed(2)}</td>
+    </tr>`).join('');
+  const isLegacy = settlement.kind === 'legacy';
+  return `
+    <div class="box invoice-page previous-settlement">
+      <div class="header">
+        <div>
+          <div class="shop-name">${esc(config.name)}</div>
+          <div class="shop-sub">${esc(config.addr)} • ${esc(config.phone)}</div>
+        </div>
+        <div class="meta">
+          <div class="badge">${isLegacy ? 'Opening Balance Settlement' : 'Previous Invoice Settlement'}</div>
+          <div class="inv-no">${esc(settlement.invoiceNo)}</div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div>
+          <div class="sec-title">Patient Information</div>
+          <div>Patient ID: ${esc(formatPatientId(invoice.patientId))}</div>
+          <div class="b">${esc(invoice.patientName)}</div>
+          <div>Phone: ${esc(invoice.phone)}</div>
+        </div>
+        <div>
+          <div class="sec-title">Settlement</div>
+          ${settlement.date ? `<div>Original invoice date: ${esc(settlement.date)}</div>` : ''}
+          <div>Settlement date: ${esc(invoice.date)}</div>
+          <div>Payment mode: ${esc(invoice.paymentMode)}</div>
+        </div>
+      </div>
+      <div class="previous-meta">
+        <span>${isLegacy ? 'Unallocated opening balance' : 'Original invoice'}: ${esc(settlement.invoiceNo)}</span>
+      </div>
+      ${itemRows
+        ? `<table>
+            <thead><tr><th class="c">#</th><th>Medicine</th><th class="c">Qty</th><th class="r">Rate</th><th class="r">Total</th></tr></thead>
+            <tbody>${itemRows}</tbody>
+          </table>`
+        : '<div class="previous-empty">No original invoice item details available.</div>'}
+      <div class="previous-totals">
+        ${!isLegacy ? `<div><span>Sub-Total</span><span>${currencySymbol} ${settlement.subtotal.toFixed(2)}</span></div>
+          ${settlement.discountAmount > 0
+            ? `<div><span>Discount</span><span>- ${currencySymbol} ${settlement.discountAmount.toFixed(2)}</span></div>`
+            : ''}` : ''}
+        <div><span>${isLegacy ? 'Balance before payment' : 'Original bill total'}</span><span>${currencySymbol} ${settlement.invoiceTotal.toFixed(2)}</span></div>
+        ${!isLegacy ? `<div><span>Paid at billing</span><span>${currencySymbol} ${settlement.originalPaidAmount.toFixed(2)}</span></div>
+          <div><span>Due at billing</span><span>${currencySymbol} ${settlement.originalDueAmount.toFixed(2)}</span></div>` : ''}
+        <div><span>Paid now</span><span>${currencySymbol} ${settlement.amountPaid.toFixed(2)}</span></div>
+        <div><span>Remaining balance</span><span>${currencySymbol} ${settlement.remainingAmount.toFixed(2)}</span></div>
+      </div>
+    </div>`;
+}
+
 export function resolveInvoiceHeading(config: InvoiceConfig, isReturn = false): string {
   if (!(config.showInvoiceTitle ?? Boolean(config.gst.trim()))) return '';
   if (isReturn) return 'Return / Exchange Memo';
@@ -78,6 +186,9 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
       </tr>`
     )
     .join('');
+  const previousDueHtml = invoice.previousDuePayments
+    ?.map(settlement => buildThermalPreviousDueHtml(config, invoice, settlement, money))
+    .join('') || '';
 
   return `<!DOCTYPE html>
 <html>
@@ -107,9 +218,12 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
   table { width: 100%; border-collapse: collapse; }
   td { padding: 0; vertical-align: top; word-break: break-word; }
   .totals td { padding: 1px 0; }
+  .receipt-page, .previous-settlement { break-inside: avoid; page-break-inside: avoid; }
+  .previous-settlement { break-before: page; page-break-before: always; }
 </style>
 </head>
 <body>
+  <section class="receipt-page">
   <div class="center bold" style="font-size:${widthMm === 58 ? '12px' : '13px'};">${esc(config.name)}</div>
   ${invoiceHeading ? `<div class="center bold">${esc(invoiceHeading)}</div>` : ''}
   <div class="center small">${esc(config.addr)}</div>
@@ -144,6 +258,8 @@ function buildThermalHtml(config: InvoiceConfig, invoice: InvoicePrintData, widt
   ${terms ? `<div class="small" style="white-space:pre-line;">${esc(terms)}</div>` : ''}
   ${waGroupLink ? `<div class="small center" style="margin-top:2px;">WhatsApp: ${esc(waGroupLink)}</div>` : ''}
   <div class="center bold" style="margin-top:6px;">Thank You!</div>
+  </section>
+  ${previousDueHtml}
 </body>
 </html>`;
 }
@@ -174,6 +290,9 @@ function buildA4Html(config: InvoiceConfig, invoice: InvoicePrintData): string {
       </tr>`
     )
     .join('');
+  const previousDueHtml = invoice.previousDuePayments
+    ?.map(settlement => buildA4PreviousDueHtml(config, invoice, settlement, currencySymbol))
+    .join('') || '';
 
   return `<!DOCTYPE html>
 <html>
@@ -204,10 +323,18 @@ function buildA4Html(config: InvoiceConfig, invoice: InvoicePrintData): string {
   .grand { display: flex; justify-content: space-between; border-top: 1px solid #cbd5e1; padding-top: 6px; margin-top: 4px; font-size: 14px; font-weight: 800; }
   .due { color: #dc2626; font-weight: 700; }
   .paid { color: #16a34a; font-weight: 700; }
+  .invoice-page { break-inside: avoid; page-break-inside: avoid; }
+  .previous-settlement { break-before: page; page-break-before: always; margin: 0 auto; }
+  .previous-meta { display: flex; justify-content: space-between; margin-bottom: 8px; font-family: monospace; }
+  .previous-settlement table { margin-bottom: 8px; }
+  .previous-settlement th, .previous-settlement td { padding: 5px 7px; }
+  .previous-empty { color: #64748b; font-size: 11px; margin: 8px 0; }
+  .previous-totals { margin-left: auto; width: 300px; font-family: monospace; }
+  .previous-totals div { display: flex; justify-content: space-between; padding: 2px 0; }
 </style>
 </head>
 <body>
-  <div class="box">
+  <div class="box invoice-page">
     <div class="header">
       <div>
         <div class="shop-name">${esc(config.name)}</div>
@@ -269,6 +396,7 @@ function buildA4Html(config: InvoiceConfig, invoice: InvoicePrintData): string {
       </div>
     </div>
   </div>
+  ${previousDueHtml}
 </body>
 </html>`;
 }

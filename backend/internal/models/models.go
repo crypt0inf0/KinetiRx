@@ -113,33 +113,50 @@ type SalesItemDetail struct {
 
 // SalesRecord is a POS invoice / sale.
 type SalesRecord struct {
-	ID                string            `json:"id"`
-	Inv               *string           `json:"inv,omitempty"`
-	InvoiceNo         *string           `json:"invoiceNo,omitempty"`
-	Date              string            `json:"date"`
-	Cust              *string           `json:"cust,omitempty"`
-	Name              *string           `json:"name,omitempty"`
-	Patient           *string           `json:"patient,omitempty"`
-	PatientID         *string           `json:"patientId,omitempty"`
-	ReturnOfSaleID    *string           `json:"returnOfSaleId,omitempty"`
-	ReturnOfInvoiceNo *string           `json:"returnOfInvoiceNo,omitempty"`
-	Phone             *string           `json:"phone,omitempty"`
-	Items             *string           `json:"items,omitempty"`
-	Qty               *string           `json:"qty,omitempty"`
-	Amt               *float64          `json:"amt,omitempty"`
-	Total             *float64          `json:"total,omitempty"`
-	Mode              string            `json:"mode"`
-	ItemsDetail       []SalesItemDetail `json:"itemsDetail"`
-	Subtotal          *float64          `json:"subtotal,omitempty"`
-	DiscountAmount    *float64          `json:"discountAmount,omitempty"`
-	DiscountPercent   *float64          `json:"discountPercent,omitempty"`
-	Doctor            *string           `json:"doctor,omitempty"`
-	Address           *string           `json:"address,omitempty"`
-	AgeGender         *string           `json:"ageGender,omitempty"`
-	PaidAmount        *float64          `json:"paidAmount,omitempty"`
-	DueAmount         *float64          `json:"dueAmount,omitempty"`
-	CreatedAt         time.Time         `json:"createdAt"`
-	UpdatedAt         time.Time         `json:"updatedAt"`
+	ID                string             `json:"id"`
+	Inv               *string            `json:"inv,omitempty"`
+	InvoiceNo         *string            `json:"invoiceNo,omitempty"`
+	Date              string             `json:"date"`
+	Cust              *string            `json:"cust,omitempty"`
+	Name              *string            `json:"name,omitempty"`
+	Patient           *string            `json:"patient,omitempty"`
+	PatientID         *string            `json:"patientId,omitempty"`
+	PatientRef        *string            `json:"patientRef,omitempty"`
+	ReturnOfSaleID    *string            `json:"returnOfSaleId,omitempty"`
+	ReturnOfInvoiceNo *string            `json:"returnOfInvoiceNo,omitempty"`
+	Phone             *string            `json:"phone,omitempty"`
+	Items             *string            `json:"items,omitempty"`
+	Qty               *string            `json:"qty,omitempty"`
+	Amt               *float64           `json:"amt,omitempty"`
+	Total             *float64           `json:"total,omitempty"`
+	Mode              string             `json:"mode"`
+	ItemsDetail       []SalesItemDetail  `json:"itemsDetail"`
+	Subtotal          *float64           `json:"subtotal,omitempty"`
+	DiscountAmount    *float64           `json:"discountAmount,omitempty"`
+	DiscountPercent   *float64           `json:"discountPercent,omitempty"`
+	Doctor            *string            `json:"doctor,omitempty"`
+	Address           *string            `json:"address,omitempty"`
+	AgeGender         *string            `json:"ageGender,omitempty"`
+	PaidAmount        *float64           `json:"paidAmount,omitempty"`
+	DueAmount         *float64           `json:"dueAmount,omitempty"`
+	DuePayment        *DuePaymentReceipt `json:"duePayment,omitempty"`
+	CreatedAt         time.Time          `json:"createdAt"`
+	UpdatedAt         time.Time          `json:"updatedAt"`
+}
+
+type DuePaymentAllocationResult struct {
+	Kind            string  `json:"kind"`
+	InvoiceID       string  `json:"invoiceId,omitempty"`
+	Amount          float64 `json:"amount"`
+	RemainingAmount float64 `json:"remainingAmount"`
+}
+
+type DuePaymentReceipt struct {
+	ID          string                       `json:"id"`
+	PatientRef  string                       `json:"patientRef"`
+	Amount      float64                      `json:"amount"`
+	Balance     float64                      `json:"balance"`
+	Allocations []DuePaymentAllocationResult `json:"allocations"`
 }
 
 // ExpenseRecord is a single pharmacy expense line.

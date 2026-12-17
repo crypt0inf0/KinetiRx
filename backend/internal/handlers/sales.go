@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"kinetirx/backend/internal/httpx"
+	"kinetirx/backend/internal/middleware"
 	"kinetirx/backend/internal/models"
 )
 
@@ -23,6 +24,8 @@ type saleInput struct {
 	Name              *string                  `json:"name"`
 	Patient           *string                  `json:"patient"`
 	PatientID         *string                  `json:"patientId"`
+	PatientRef        *string                  `json:"patientRef"`
+	DuePayment        *duePaymentInput         `json:"duePayment"`
 	ReturnOfSaleID    *string                  `json:"returnOfSaleId"`
 	ReturnOfInvoiceNo *string                  `json:"returnOfInvoiceNo"`
 	Phone             *string                  `json:"phone"`
@@ -42,12 +45,12 @@ type saleInput struct {
 	DueAmount         *float64                 `json:"dueAmount"`
 }
 
-const saleColumns = `id, inv, invoice_no, date, cust, name, patient, patient_id, return_of_sale_id, return_of_invoice_no, phone, items, qty, amt, total, mode,
+const saleColumns = `id, inv, invoice_no, date, cust, name, patient, patient_id, patient_ref, return_of_sale_id, return_of_invoice_no, phone, items, qty, amt, total, mode,
 	items_detail, subtotal, discount_amount, discount_percent, doctor, address, age_gender, paid_amount, due_amount, created_at, updated_at`
 
 func scanSale(row pgx.Row) (models.SalesRecord, error) {
 	var s models.SalesRecord
-	err := row.Scan(&s.ID, &s.Inv, &s.InvoiceNo, &s.Date, &s.Cust, &s.Name, &s.Patient, &s.PatientID,
+	err := row.Scan(&s.ID, &s.Inv, &s.InvoiceNo, &s.Date, &s.Cust, &s.Name, &s.Patient, &s.PatientID, &s.PatientRef,
 		&s.ReturnOfSaleID, &s.ReturnOfInvoiceNo, &s.Phone, &s.Items, &s.Qty, &s.Amt, &s.Total, &s.Mode, &s.ItemsDetail, &s.Subtotal,
 		&s.DiscountAmount, &s.DiscountPercent, &s.Doctor,
 		&s.Address, &s.AgeGender, &s.PaidAmount, &s.DueAmount, &s.CreatedAt, &s.UpdatedAt)
@@ -107,6 +110,14 @@ func (d *Deps) CreateSale(c *gin.Context) {
 	if in.ItemsDetail == nil {
 		in.ItemsDetail = []models.SalesItemDetail{}
 	}
+	if err := validateDuePayment(in.DuePayment); err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	if in.ReturnOfSaleID != nil && in.DuePayment != nil {
+		httpx.BadRequest(c, "Previous due balances cannot be settled as part of a return")
+		return
+	}
 	if in.ReturnOfSaleID == nil {
 		for _, item := range in.ItemsDetail {
 			if item.Qty < 0 {
@@ -118,27 +129,82 @@ func (d *Deps) CreateSale(c *gin.Context) {
 		d.createReturnSale(c, &in)
 		return
 	}
+	if in.DueAmount != nil && *in.DueAmount > 0.005 {
+		if err := validateDueInvoiceAmount(*in.DueAmount); err != nil {
+			httpx.BadRequest(c, err.Error())
+			return
+		}
+	}
 
 	id := in.ID
 	if id == "" {
 		id = uuid.NewString()
 	}
 
+	tx, err := d.DB.Begin(c.Request.Context())
+	if err != nil {
+		httpx.Internal(c, "Failed to start sale transaction")
+		return
+	}
+	defer tx.Rollback(c.Request.Context())
+	if in.PatientRef != nil && *in.PatientRef != "" {
+		if err := lockDueAccount(c.Request.Context(), tx, *in.PatientRef); err != nil {
+			httpx.Internal(c, "Failed to lock patient due account")
+			return
+		}
+	}
+
 	const q = `
-		INSERT INTO sales_history (id, inv, invoice_no, date, cust, name, patient, patient_id, return_of_sale_id, return_of_invoice_no, phone, items, qty, amt,
+		INSERT INTO sales_history (id, inv, invoice_no, date, cust, name, patient, patient_id, patient_ref, return_of_sale_id, return_of_invoice_no, phone, items, qty, amt,
 			total, mode, items_detail, subtotal, discount_amount, discount_percent, doctor, address, age_gender, paid_amount, due_amount)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 		RETURNING ` + saleColumns
 
-	row := d.DB.QueryRow(c.Request.Context(), q, id, in.Inv, in.InvoiceNo, in.Date, in.Cust, in.Name, in.Patient,
-		in.PatientID, in.ReturnOfSaleID, in.ReturnOfInvoiceNo, in.Phone, in.Items, in.Qty, in.Amt, in.Total, in.Mode, in.ItemsDetail, in.Subtotal,
+	row := tx.QueryRow(c.Request.Context(), q, id, in.Inv, in.InvoiceNo, in.Date, in.Cust, in.Name, in.Patient,
+		in.PatientID, in.PatientRef, in.ReturnOfSaleID, in.ReturnOfInvoiceNo, in.Phone, in.Items, in.Qty, in.Amt, in.Total, in.Mode, in.ItemsDetail, in.Subtotal,
 		in.DiscountAmount, in.DiscountPercent, in.Doctor, in.Address, in.AgeGender, in.PaidAmount, in.DueAmount)
 	s, err := scanSale(row)
 	if err != nil {
 		httpx.Conflict(c, "Failed to create sale (id may already exist, or patientId does not reference an existing patient): "+err.Error())
 		return
 	}
+	if in.DueAmount != nil && *in.DueAmount > 0.005 && in.PatientRef != nil && *in.PatientRef != "" {
+		if err := createDueInvoice(c.Request.Context(), tx, id, *in.PatientRef, stringValue(in.InvoiceNo, stringValue(in.Inv, "")), in.Date, *in.DueAmount); err != nil {
+			httpx.Internal(c, "Failed to register invoice balance")
+			return
+		}
+	}
+	if in.DuePayment != nil {
+		if in.PatientRef == nil || *in.PatientRef == "" {
+			httpx.BadRequest(c, "A patient reference is required to settle previous due bills")
+			return
+		}
+		receipt, err := applyDuePayment(c.Request.Context(), tx, *in.PatientRef, in.DuePayment.Method, in.DuePayment.Allocations, middleware.EmployeeID(c))
+		if err != nil {
+			respondDuePaymentError(c, err)
+			return
+		}
+		s.DuePayment = &receipt
+	}
+	if in.PatientRef != nil && *in.PatientRef != "" {
+		balance, err := outstandingDueBalance(c.Request.Context(), tx, *in.PatientRef)
+		if err != nil {
+			httpx.Internal(c, "Failed to calculate patient balance")
+			return
+		}
+		if err := syncPatientDueLedger(c.Request.Context(), tx, &in, *in.PatientRef, balance); err != nil {
+			httpx.Internal(c, "Failed to update patient due balance")
+			return
+		}
+	}
+	if err := tx.Commit(c.Request.Context()); err != nil {
+		httpx.Internal(c, "Failed to save sale and due payment")
+		return
+	}
 	d.Events.Publish("sales")
+	if (in.DueAmount != nil && *in.DueAmount > 0.005) || in.DuePayment != nil {
+		d.Events.Publish("dueKhata")
+	}
 	httpx.Created(c, s)
 }
 
@@ -222,6 +288,12 @@ func (d *Deps) createReturnSale(c *gin.Context, in *saleInput) {
 		return
 	}
 	defer tx.Rollback(c.Request.Context())
+	if in.PatientRef != nil && *in.PatientRef != "" {
+		if err := lockDueAccount(c.Request.Context(), tx, *in.PatientRef); err != nil {
+			httpx.Internal(c, "Failed to lock patient due account")
+			return
+		}
+	}
 
 	var sourceJSON []byte
 	var sourceDiscountPercent float64
@@ -288,30 +360,64 @@ func (d *Deps) createReturnSale(c *gin.Context, in *saleInput) {
 		httpx.BadRequest(c, err.Error())
 		return
 	}
+	if in.DueAmount != nil && *in.DueAmount > 0.005 {
+		if err := validateDueInvoiceAmount(*in.DueAmount); err != nil {
+			httpx.BadRequest(c, err.Error())
+			return
+		}
+	}
 
 	id := in.ID
 	if id == "" {
 		id = uuid.NewString()
 	}
 	const q = `
-		INSERT INTO sales_history (id, inv, invoice_no, date, cust, name, patient, patient_id, return_of_sale_id, return_of_invoice_no, phone, items, qty, amt,
+		INSERT INTO sales_history (id, inv, invoice_no, date, cust, name, patient, patient_id, patient_ref, return_of_sale_id, return_of_invoice_no, phone, items, qty, amt,
 			total, mode, items_detail, subtotal, discount_amount, discount_percent, doctor, address, age_gender, paid_amount, due_amount)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 		RETURNING ` + saleColumns
 	row := tx.QueryRow(c.Request.Context(), q, id, in.Inv, in.InvoiceNo, in.Date, in.Cust, in.Name, in.Patient,
-		in.PatientID, in.ReturnOfSaleID, in.ReturnOfInvoiceNo, in.Phone, in.Items, in.Qty, in.Amt, in.Total, in.Mode, in.ItemsDetail,
+		in.PatientID, in.PatientRef, in.ReturnOfSaleID, in.ReturnOfInvoiceNo, in.Phone, in.Items, in.Qty, in.Amt, in.Total, in.Mode, in.ItemsDetail,
 		in.Subtotal, in.DiscountAmount, in.DiscountPercent, in.Doctor, in.Address, in.AgeGender, in.PaidAmount, in.DueAmount)
 	s, err := scanSale(row)
 	if err != nil {
 		httpx.Conflict(c, "Failed to create return (invoice may already exist): "+err.Error())
 		return
 	}
+	if in.DueAmount != nil && *in.DueAmount > 0.005 && in.PatientRef != nil && *in.PatientRef != "" {
+		if err := createDueInvoice(c.Request.Context(), tx, id, *in.PatientRef, stringValue(in.InvoiceNo, stringValue(in.Inv, "")), in.Date, *in.DueAmount); err != nil {
+			httpx.Internal(c, "Failed to register invoice balance")
+			return
+		}
+	}
+	if in.PatientRef != nil && *in.PatientRef != "" {
+		balance, err := outstandingDueBalance(c.Request.Context(), tx, *in.PatientRef)
+		if err != nil {
+			httpx.Internal(c, "Failed to calculate patient balance")
+			return
+		}
+		if err := syncPatientDueLedger(c.Request.Context(), tx, in, *in.PatientRef, balance); err != nil {
+			httpx.Internal(c, "Failed to update patient due balance")
+			return
+		}
+	}
 	if err := tx.Commit(c.Request.Context()); err != nil {
 		httpx.Internal(c, "Failed to save return")
 		return
 	}
+
 	d.Events.Publish("sales")
+	if in.DueAmount != nil && *in.DueAmount > 0.005 {
+		d.Events.Publish("dueKhata")
+	}
 	httpx.Created(c, s)
+}
+
+func stringValue(value *string, fallback string) string {
+	if value == nil {
+		return fallback
+	}
+	return *value
 }
 
 func normalizeReturnSaleTotals(in *saleInput) error {

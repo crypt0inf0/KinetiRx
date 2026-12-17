@@ -124,6 +124,7 @@ export interface SalesRecord {
   name?: string;
   patient?: string;
   patientId?: string;
+  patientRef?: string;
   phone?: string;
   items?: string;
   qty?: string | number;
@@ -154,6 +155,54 @@ export interface SalesRecord {
   ageGender?: string;
   paidAmount?: number;
   dueAmount?: number;
+  duePayment?: DuePaymentResult;
+}
+
+export interface DuePaymentAllocation {
+  kind: 'invoice' | 'legacy';
+  invoiceId?: string;
+  amount: number;
+}
+
+export interface DueInvoiceSummary {
+  id: string;
+  invoiceNo: string;
+  date: string;
+  originalAmount: number;
+  invoiceTotal: number;
+  subtotal: number;
+  discountAmount: number;
+  discountPercent: number;
+  remainingAmount: number;
+  items: Array<{
+    name: string;
+    qty: number;
+    price: number;
+    total: number;
+    hsn?: string;
+    gst?: number;
+    lineId?: string;
+    sourceLineId?: string;
+    itemId?: string;
+    unitType?: 'strip' | 'loose' | 'return';
+    tabsPerStrip?: number;
+    batch?: string;
+  }>;
+}
+
+export interface DueBillsSummary {
+  patientRef: string;
+  legacyBalance: number;
+  invoices: DueInvoiceSummary[];
+  totalOutstanding: number;
+}
+
+export interface DuePaymentResult {
+  id: string;
+  patientRef: string;
+  amount: number;
+  balance: number;
+  allocations: Array<DuePaymentAllocation & { remainingAmount: number }>;
 }
 
 export interface ExpenseRecord {
@@ -360,6 +409,26 @@ export interface InvoicePrintData {
   dueAmount: number;
   paymentMode: string;
   returnOfInvoiceNo?: string;
+  previousDuePayments?: Array<{
+    kind: 'invoice' | 'legacy';
+    invoiceNo: string;
+    date?: string;
+    items: Array<{
+      name: string;
+      qty: number;
+      price: number;
+      total: number;
+      hsn?: string;
+      gst?: number;
+    }>;
+    subtotal: number;
+    discountAmount: number;
+    invoiceTotal: number;
+    originalPaidAmount: number;
+    originalDueAmount: number;
+    amountPaid: number;
+    remainingAmount: number;
+  }>;
 }
 
 export interface OrganizationOnboardingData {

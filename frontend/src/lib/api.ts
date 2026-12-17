@@ -8,6 +8,9 @@ import {
   DailyRegister,
   Distributor,
   DoctorProfile,
+  DueBillsSummary,
+  DuePaymentAllocation,
+  DuePaymentResult,
   Employee,
   ExpenseRecord,
   InvoiceConfig,
@@ -231,6 +234,18 @@ export const nextPatientIdApi = {
   reserve: () => request<{ id: string }>('/api/patients/next-id'),
 };
 export const dueKhataApi = crud<PatientDue>('/api/due-khata');
+export const dueBillingApi = {
+  list: (patientRef: string) =>
+    request<DueBillsSummary>(`/api/due-bills?patientRef=${encodeURIComponent(patientRef)}`),
+  pay: (input: {
+    patientRef: string;
+    payment: { method: string; allocations: DuePaymentAllocation[] };
+  }) =>
+    request<DuePaymentResult>('/api/due-payments', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+};
 
 // The `DueKhataTab` / `POSTab` components (pre-existing, unmodified here)
 // actually operate on `patientsDue` using the `PatientRecord` shape
@@ -299,8 +314,11 @@ export const salesApi = {
     return request<SalesRecord[]>(`/api/sales${suffix}`);
   },
   get: (id: string) => request<SalesRecord>(`/api/sales/${encodeURIComponent(id)}`),
-  create: (item: SalesRecord) =>
-    request<SalesRecord>('/api/sales', { method: 'POST', body: JSON.stringify(item) }),
+  create: (item: SalesRecord, duePayment?: { method: string; allocations: DuePaymentAllocation[] }) =>
+    request<SalesRecord>('/api/sales', {
+      method: 'POST',
+      body: JSON.stringify({ ...item, ...(duePayment ? { duePayment } : {}) }),
+    }),
 };
 
 // Employees: the frontend `Employee` type carries a plaintext `pass` field

@@ -29,6 +29,8 @@ import {
   CartItem,
   DailyRegister,
   DoctorProfile,
+  DueBillsSummary,
+  DuePaymentAllocation,
   InvoiceConfig,
   InvoicePrintData,
   LabTest,
@@ -36,6 +38,7 @@ import {
   PatientRecord,
   SalesRecord,
 } from '../../types';
+import { dueBillingApi } from '../../lib/api';
 import { initialLabTests } from '../../data/initialData';
 import { formatWhatsAppPhone } from '../../utils/exportCsv';
 import { formatExpiryMonthYear, getTodayISODate } from '../../utils/dateUtils';
@@ -174,11 +177,15 @@ export interface POSTabProps {
   salesHistory?: SalesRecord[];
   setSalesHistory?: React.Dispatch<React.SetStateAction<SalesRecord[]>>;
   setSalesHistoryRaw?: React.Dispatch<React.SetStateAction<SalesRecord[]>>;
-  createSale?: (sale: SalesRecord) => Promise<SalesRecord>;
+  createSale?: (
+    sale: SalesRecord,
+    duePayment?: { method: string; allocations: DuePaymentAllocation[] }
+  ) => Promise<SalesRecord>;
   dailyRegister?: DailyRegister;
   setDailyRegister?: React.Dispatch<React.SetStateAction<DailyRegister>>;
   patientsDue?: PatientRecord[];
   setPatientsDue?: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
+  setPatientsDueRaw?: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
   patients?: PatientRecord[];
   setPatients?: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
   doctors: DoctorProfile[];
@@ -203,6 +210,7 @@ export const POSTab: React.FC<POSTabProps> = ({
   setDailyRegister,
   patientsDue = [],
   setPatientsDue,
+  setPatientsDueRaw,
   patients = [],
   setPatients,
   doctors,
@@ -257,6 +265,10 @@ export const POSTab: React.FC<POSTabProps> = ({
   const [posView, setPOSView] = useState<'billing' | 'returns'>('billing');
   const [returnOfSaleId, setReturnOfSaleId] = useState('');
   const [returnOfInvoiceNo, setReturnOfInvoiceNo] = useState('');
+  const [dueBillsSummary, setDueBillsSummary] = useState<DueBillsSummary | null>(null);
+  const [dueBillsLoading, setDueBillsLoading] = useState(false);
+  const [dueBillsError, setDueBillsError] = useState('');
+  const [selectedPreviousDueAmounts, setSelectedPreviousDueAmounts] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (!isBillPreviewOpen) return;
@@ -290,6 +302,43 @@ export const POSTab: React.FC<POSTabProps> = ({
   const patientIdMatches = patientIdQuery
     ? registeredPatients.filter(patient => stripPatientIdPrefix(patient.id).toLowerCase().startsWith(patientIdQuery))
     : [];
+  const activePatientRef = useMemo(() => {
+    const target = stripPatientIdPrefix(patientId).toLowerCase();
+    return registeredPatients.find(
+      patient => stripPatientIdPrefix(patient.id).toLowerCase() === target
+    )?.id || '';
+  }, [registeredPatients, patientId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setSelectedPreviousDueAmounts({});
+    setDueBillsSummary(null);
+    setDueBillsError('');
+    if (!activePatientRef || returnOfSaleId) {
+      setDueBillsLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setDueBillsLoading(true);
+    dueBillingApi.list(activePatientRef)
+      .then(summary => {
+        if (!cancelled) setDueBillsSummary(summary);
+      })
+      .catch(error => {
+        if (!cancelled) {
+          setDueBillsError(error instanceof Error ? error.message : 'Could not load previous due bills.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDueBillsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activePatientRef, returnOfSaleId]);
 
   // Tracks the last value we auto-filled, so we can tell whether the field
   // still holds our own guess (vs. one matched from an existing patient, or
@@ -436,6 +485,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     setBillTabs(prev => prev.map(tab => (tab.id === activeBillId ? currentDraft : tab)));
     applyBillDraft(nextDraft);
     setActiveBillId(id);
+    setSelectedPreviousDueAmounts({});
     setLastGeneratedInvoice(null);
     setCheckoutSuccessMsg(null);
   };
@@ -475,6 +525,7 @@ export const POSTab: React.FC<POSTabProps> = ({
       const nextActiveTab = remainingTabs[Math.max(0, closedIndex - 1)];
       applyBillDraft(nextActiveTab);
       setActiveBillId(nextActiveTab.id);
+      setSelectedPreviousDueAmounts({});
       setLastGeneratedInvoice(null);
       setCheckoutSuccessMsg(null);
       window.requestAnimationFrame(() => billTabButtonsRef.current.get(nextActiveTab.id)?.focus());
@@ -493,6 +544,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     setBillTabs(prev => [...prev.map(tab => (tab.id === activeBillId ? currentDraft : tab)), nextDraft]);
     applyBillDraft(nextDraft);
     setActiveBillId(id);
+    setSelectedPreviousDueAmounts({});
     setLastGeneratedInvoice(null);
     setCheckoutSuccessMsg(null);
   };
@@ -713,6 +765,17 @@ export const POSTab: React.FC<POSTabProps> = ({
       : Math.min(totalToSettle, Math.max(0, Number(paidAmt) || 0));
   const effectivePaid = Number((settlementSign * paidMagnitude).toFixed(2));
   const effectiveDue = Number((grandTotal - effectivePaid).toFixed(2));
+  const selectedPreviousDueAllocations: DuePaymentAllocation[] = Object.keys(selectedPreviousDueAmounts)
+    .filter(id => selectedPreviousDueAmounts[id] > 0)
+    .map(id => {
+      const amount = selectedPreviousDueAmounts[id];
+      return id === 'legacy'
+        ? { kind: 'legacy', amount: Number(amount.toFixed(2)) }
+        : { kind: 'invoice', invoiceId: id, amount: Number(amount.toFixed(2)) };
+    });
+  const previousDuePaymentTotal = Number(
+    selectedPreviousDueAllocations.reduce((sum, allocation) => sum + allocation.amount, 0).toFixed(2)
+  );
 
   const handlePayModeChange = (mode: string) => {
     setPayMode(mode);
@@ -781,6 +844,7 @@ export const POSTab: React.FC<POSTabProps> = ({
     const salePatientId = patients.find(
       patient => stripPatientIdPrefix(patient.id).toLowerCase() === patientIdForBill.toLowerCase()
     )?.id;
+    const patientRefForBill = activePatientRef || patientIdForBill;
 
     const finalDocName = docSelect === 'CUSTOM' ? customDoc.trim() || 'Other Doctor' : docSelect;
     const selectedPayMode = resolvedPayMode === 'CUSTOM' ? customPayMode.trim() || 'Other' : resolvedPayMode;
@@ -791,6 +855,15 @@ export const POSTab: React.FC<POSTabProps> = ({
           ? `Exchange - ${selectedPayMode}`
           : 'Exchange - Settled'
       : selectedPayMode;
+    if (selectedPreviousDueAllocations.length > 0 && (returnOfSaleId || isRefundTotal || selectedPayMode === 'Due')) {
+      alert('Select a cash, UPI, card, or custom payment method to settle previous due bills.');
+      return;
+    }
+    const previousDuePaymentMethod = selectedPayMode === 'Partial'
+      ? 'Cash'
+      : selectedPayMode === 'PartialOnline'
+        ? 'PhonePe'
+        : selectedPayMode;
     const dateStr = getTodayISODate();
     const invNumber = `INV-${dateStr.replace(/-/g, '').slice(2)}-${String(Math.floor(100 + Math.random() * 900))}`;
 
@@ -828,6 +901,7 @@ export const POSTab: React.FC<POSTabProps> = ({
       cust: patientName.trim() || 'Counter Customer',
       patient: patientName.trim() || 'Counter Customer',
       patientId: salePatientId,
+      patientRef: patientRefForBill || undefined,
       phone: phone.trim() || 'N/A',
       returnOfSaleId: returnOfSaleId || undefined,
       returnOfInvoiceNo: returnOfSaleId ? returnOfInvoiceNo : undefined,
@@ -847,23 +921,63 @@ export const POSTab: React.FC<POSTabProps> = ({
       dueAmount: Number(effectiveDue.toFixed(2)),
     };
 
-    if (returnOfSaleId) {
-      if (!createSale || !setSalesHistoryRaw) {
-        alert('Return checkout is unavailable because the server connection is not configured.');
+    if (createSale) {
+      if (!setSalesHistoryRaw) {
+        alert('Checkout is unavailable because the local sales register is not configured.');
         return;
       }
       isGeneratingBillRef.current = true;
       setIsGeneratingBill(true);
       try {
-        const savedReturn = await createSale(newSaleRecord);
-        setSalesHistoryRaw(previous => [savedReturn, ...previous.filter(sale => sale.id !== savedReturn.id)]);
+        const savedSale = await createSale(
+          newSaleRecord,
+          selectedPreviousDueAllocations.length > 0
+            ? { method: previousDuePaymentMethod, allocations: selectedPreviousDueAllocations }
+            : undefined
+        );
+        if (selectedPreviousDueAllocations.length > 0) {
+          invoiceData.previousDuePayments = selectedPreviousDueAllocations.map(allocation => {
+            const applied = savedSale.duePayment?.allocations.find(
+              result => result.kind === allocation.kind &&
+                (result.kind === 'legacy' || result.invoiceId === allocation.invoiceId)
+            );
+            const invoice = allocation.kind === 'invoice'
+              ? dueBillsSummary?.invoices.find(item => item.id === allocation.invoiceId)
+              : undefined;
+            return {
+              kind: allocation.kind,
+              invoiceNo: allocation.kind === 'legacy'
+                ? 'Unallocated opening balance'
+                : invoice?.invoiceNo || 'Previous invoice',
+              date: invoice?.date,
+              items: invoice?.items || [],
+              subtotal: invoice?.subtotal ?? invoice?.invoiceTotal ?? allocation.amount,
+              discountAmount: invoice?.discountAmount ?? 0,
+              invoiceTotal: invoice?.invoiceTotal ?? dueBillsSummary?.legacyBalance ?? allocation.amount,
+              originalPaidAmount: invoice
+                ? Math.max(0, invoice.invoiceTotal - invoice.originalAmount)
+                : 0,
+              originalDueAmount: invoice?.originalAmount ??
+                dueBillsSummary?.legacyBalance ?? allocation.amount,
+              amountPaid: applied?.amount ?? allocation.amount,
+              remainingAmount: applied?.remainingAmount ??
+                Math.max(0, (invoice?.remainingAmount ?? dueBillsSummary?.legacyBalance ?? 0) - allocation.amount),
+            };
+          });
+        }
+        setSalesHistoryRaw(previous => [savedSale, ...previous.filter(sale => sale.id !== savedSale.id)]);
       } catch (error) {
-        alert(`Could not save this return. No stock or register changes were made. ${error instanceof Error ? error.message : ''}`);
+        alert(`Could not save this bill or selected due payments. No stock or register changes were made. ${error instanceof Error ? error.message : ''}`);
         return;
       } finally {
         isGeneratingBillRef.current = false;
         setIsGeneratingBill(false);
       }
+    } else if (returnOfSaleId || selectedPreviousDueAllocations.length > 0 || !setSalesHistory) {
+      alert('Checkout is unavailable because the server connection is not configured.');
+      return;
+    } else {
+      setSalesHistory(prev => [newSaleRecord, ...prev]);
     }
 
     // 1. Deduct Stock from medicines
@@ -901,14 +1015,11 @@ export const POSTab: React.FC<POSTabProps> = ({
       );
     }
 
-    // 2. Append regular sales through the synchronized create-only store.
-    if (!returnOfSaleId && setSalesHistory) {
-      setSalesHistory(prev => [newSaleRecord, ...prev]);
-    }
-
     // 3. Update Daily Register
     if (setDailyRegister && dailyRegister) {
-      const normalizedPayMode = finalPayMode.toLowerCase();
+      const normalizedPayMode = (selectedPreviousDueAllocations.length > 0
+        ? previousDuePaymentMethod
+        : finalPayMode).toLowerCase();
       const isCashSettlement = normalizedPayMode.includes('cash');
       const isUpiSettlement =
         normalizedPayMode.includes('phonepe') ||
@@ -917,31 +1028,34 @@ export const POSTab: React.FC<POSTabProps> = ({
       const isCardSettlement = normalizedPayMode.includes('card');
       setDailyRegister(prev => ({
         ...prev,
-        todaySell: Number((prev.todaySell + effectivePaid).toFixed(2)),
+        todaySell: Number((prev.todaySell + effectivePaid + previousDuePaymentTotal).toFixed(2)),
         totalSales: Number(((prev.totalSales || 0) + grandTotal).toFixed(2)),
         cashSales: isCashSettlement
-          ? Number(((prev.cashSales || 0) + effectivePaid).toFixed(2))
+          ? Number(((prev.cashSales || 0) + effectivePaid + previousDuePaymentTotal).toFixed(2))
           : prev.cashSales || 0,
         phonePe: isUpiSettlement
-          ? Number(((prev.phonePe || 0) + effectivePaid).toFixed(2))
+          ? Number(((prev.phonePe || 0) + effectivePaid + previousDuePaymentTotal).toFixed(2))
           : prev.phonePe || 0,
         upiSales: isUpiSettlement
-          ? Number(((prev.upiSales || 0) + effectivePaid).toFixed(2))
+          ? Number(((prev.upiSales || 0) + effectivePaid + previousDuePaymentTotal).toFixed(2))
           : prev.upiSales || 0,
         cardSales: isCardSettlement
-          ? Number(((prev.cardSales || 0) + effectivePaid).toFixed(2))
+          ? Number(((prev.cardSales || 0) + effectivePaid + previousDuePaymentTotal).toFixed(2))
           : prev.cardSales || 0,
       }));
     }
 
-    // 4. Update Due Khata if due exists
-    if (effectiveDue > 0 && setPatientsDue) {
-      setPatientsDue(prev => {
+    // Keep the aggregate Due-Khata row in step with the invoice-level ledger.
+    const dueBalanceChange = Number((effectiveDue - previousDuePaymentTotal).toFixed(2));
+    const updatePatientsDue = createSale ? setPatientsDueRaw : setPatientsDue;
+    if (Math.abs(dueBalanceChange) > 0.005 && updatePatientsDue) {
+      updatePatientsDue(prev => {
         const existingIdx = prev.findIndex(p => stripPatientIdPrefix(p.id) === patientIdForBill || (p.phone && p.phone === phone));
         if (existingIdx >= 0) {
           const updated = [...prev];
           const cur = updated[existingIdx];
-          const newDue = (cur.dueAmount || cur.totalDue || 0) + effectiveDue;
+          const newDue = Math.max(0, (cur.dueAmount || cur.totalDue || 0) + dueBalanceChange);
+          if (newDue <= 0.005) return updated.filter((_, index) => index !== existingIdx);
           updated[existingIdx] = {
             ...cur,
             totalDue: newDue,
@@ -952,7 +1066,7 @@ export const POSTab: React.FC<POSTabProps> = ({
             reason: `Bill #${invNumber} Pending Dues`,
           };
           return updated;
-        } else {
+        } else if (dueBalanceChange > 0) {
           const newDuePatient: PatientRecord = {
             id: patientIdForBill || String(Date.now()),
             name: patientName.trim() || 'Counter Customer',
@@ -965,14 +1079,15 @@ export const POSTab: React.FC<POSTabProps> = ({
             doc: finalDocName,
             doctor: finalDocName,
             reason: `Bill #${invNumber} Pending Dues`,
-            totalDue: effectiveDue,
-            dueAmount: effectiveDue,
+            totalDue: dueBalanceChange,
+            dueAmount: dueBalanceChange,
             lastDate: dateStr,
             lastVisitDate: dateStr,
             totalVisits: 1,
           };
           return [newDuePatient, ...prev];
         }
+        return prev;
       });
     }
 
@@ -985,7 +1100,7 @@ export const POSTab: React.FC<POSTabProps> = ({
         if (existingIdx >= 0) {
           const updated = [...prev];
           const cur = updated[existingIdx];
-          const newDue = (cur.totalDue || 0) + effectiveDue;
+          const newDue = Math.max(0, (cur.totalDue || 0) + dueBalanceChange);
           updated[existingIdx] = {
             ...cur,
             name: patientName.trim() || cur.name,
@@ -1025,8 +1140,8 @@ export const POSTab: React.FC<POSTabProps> = ({
             doc: finalDocName,
             doctor: finalDocName,
             reason: effectiveDue > 0 ? `Bill #${invNumber} Pending Dues` : 'Regular Counter Purchase',
-            totalDue: effectiveDue,
-            dueAmount: effectiveDue,
+            totalDue: Math.max(0, dueBalanceChange),
+            dueAmount: Math.max(0, dueBalanceChange),
             lastDate: dateStr,
             lastVisitDate: dateStr,
             totalVisits: 1,
@@ -1046,8 +1161,9 @@ export const POSTab: React.FC<POSTabProps> = ({
     // Save active invoice state and trigger PDF Print Modal
     setLastGeneratedInvoice(invoiceData);
     setCheckoutSuccessMsg(
-      `${returnOfSaleId ? 'Return/exchange' : 'Invoice'} #${invNumber} generated successfully for ${currencySymbol} ${Math.abs(grandTotal).toFixed(2)}!`
+      `${returnOfSaleId ? 'Return/exchange' : 'Invoice'} #${invNumber} generated successfully for ${currencySymbol} ${Math.abs(grandTotal).toFixed(2)}!${previousDuePaymentTotal > 0 ? ` Previous dues paid: ${currencySymbol}${previousDuePaymentTotal.toFixed(2)}.` : ''}`
     );
+    setSelectedPreviousDueAmounts({});
 
     // Launch PDF Print Modal
     onPrintInvoice(invoiceData);
@@ -2081,6 +2197,109 @@ export const POSTab: React.FC<POSTabProps> = ({
             />
           )}
 
+          {!returnOfSaleId && activePatientRef && (
+            <section className="space-y-2 rounded-xl border border-border bg-bg/50 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-[10px] font-bold uppercase tracking-wide text-text">
+                  Previous due bills <span className="font-normal normal-case text-text-muted">(optional)</span>
+                </h4>
+                {dueBillsSummary && (
+                  <span className="font-mono text-[10px] font-semibold text-danger">
+                    Outstanding {currencySymbol}{dueBillsSummary.totalOutstanding.toFixed(2)}
+                  </span>
+                )}
+              </div>
+              <p className="text-[10px] text-text-muted">
+                Choose only the earlier balances paid with this checkout. Unselected bills stay due.
+              </p>
+              {dueBillsLoading && <p className="text-[10px] text-text-muted">Loading this patient's due bills…</p>}
+              {dueBillsError && <p role="alert" className="text-[10px] text-danger">{dueBillsError}</p>}
+              {!dueBillsLoading && !dueBillsError && dueBillsSummary && dueBillsSummary.totalOutstanding <= 0.005 && (
+                <p className="text-[10px] text-text-muted">No previous outstanding balances.</p>
+              )}
+              {dueBillsSummary && dueBillsSummary.legacyBalance > 0.005 && (
+                <label className="flex items-center gap-2 rounded-lg border border-border px-2 py-1.5 text-[10px]">
+                  <input
+                    type="checkbox"
+                    checked={selectedPreviousDueAmounts.legacy !== undefined}
+                    onChange={event => setSelectedPreviousDueAmounts(previous => {
+                      const next = { ...previous };
+                      if (event.target.checked) next.legacy = dueBillsSummary.legacyBalance;
+                      else delete next.legacy;
+                      return next;
+                    })}
+                  />
+                  <span className="min-w-0 flex-1">
+                    Unallocated opening balance <span className="font-mono font-semibold">{currencySymbol}{dueBillsSummary.legacyBalance.toFixed(2)}</span>
+                  </span>
+                  {selectedPreviousDueAmounts.legacy !== undefined && (
+                    <input
+                      aria-label="Amount of opening balance to pay"
+                      type="number"
+                      min="0.01"
+                      max={dueBillsSummary.legacyBalance}
+                      step="0.01"
+                      value={selectedPreviousDueAmounts.legacy}
+                      onChange={event => {
+                        const amount = Math.min(
+                          dueBillsSummary.legacyBalance,
+                          Math.max(0, Number.parseFloat(event.target.value) || 0)
+                        );
+                        setSelectedPreviousDueAmounts(previous => ({ ...previous, legacy: Number(amount.toFixed(2)) }));
+                      }}
+                      className="w-24 rounded-md border border-border bg-surface px-1.5 py-1 text-right font-mono"
+                    />
+                  )}
+                </label>
+              )}
+              {dueBillsSummary?.invoices.map(invoice => (
+                <label key={invoice.id} className="flex items-center gap-2 rounded-lg border border-border px-2 py-1.5 text-[10px]">
+                  <input
+                    type="checkbox"
+                    checked={selectedPreviousDueAmounts[invoice.id] !== undefined}
+                    onChange={event => setSelectedPreviousDueAmounts(previous => {
+                      const next = { ...previous };
+                      if (event.target.checked) next[invoice.id] = invoice.remainingAmount;
+                      else delete next[invoice.id];
+                      return next;
+                    })}
+                  />
+                  <span className="min-w-0 flex-1 truncate">
+                    {invoice.invoiceNo || 'Invoice'} · {invoice.date} · remaining{' '}
+                    <span className="font-mono font-semibold">{currencySymbol}{invoice.remainingAmount.toFixed(2)}</span>
+                  </span>
+                  {selectedPreviousDueAmounts[invoice.id] !== undefined && (
+                    <input
+                      aria-label={`Amount to pay for invoice ${invoice.invoiceNo || invoice.id}`}
+                      type="number"
+                      min="0.01"
+                      max={invoice.remainingAmount}
+                      step="0.01"
+                      value={selectedPreviousDueAmounts[invoice.id]}
+                      onChange={event => {
+                        const amount = Math.min(
+                          invoice.remainingAmount,
+                          Math.max(0, Number.parseFloat(event.target.value) || 0)
+                        );
+                        setSelectedPreviousDueAmounts(previous => ({
+                          ...previous,
+                          [invoice.id]: Number(amount.toFixed(2)),
+                        }));
+                      }}
+                      className="w-24 rounded-md border border-border bg-surface px-1.5 py-1 text-right font-mono"
+                    />
+                  )}
+                </label>
+              ))}
+              {previousDuePaymentTotal > 0 && (
+                <div className="flex justify-between border-t border-border pt-1.5 text-[10px] font-semibold">
+                  <span>Selected previous dues</span>
+                  <span className="font-mono">{currencySymbol}{previousDuePaymentTotal.toFixed(2)}</span>
+                </div>
+              )}
+            </section>
+          )}
+
           {/* Paid & Due Breakdown */}
           <div className="grid grid-cols-2 gap-1.5">
             <div>
@@ -2311,6 +2530,34 @@ export const POSTab: React.FC<POSTabProps> = ({
                   </span>
                 </div>
               </div>
+              {previousDuePaymentTotal > 0 && (
+                <div className="space-y-1.5 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
+                  <p className="font-bold text-amber-700 dark:text-amber-300">
+                    Additional payment for previous balances (not part of this invoice)
+                  </p>
+                  {selectedPreviousDueAllocations.map((allocation, index) => {
+                    const invoice = allocation.kind === 'invoice'
+                      ? dueBillsSummary?.invoices.find(item => item.id === allocation.invoiceId)
+                      : undefined;
+                    return (
+                      <div key={`${allocation.kind}-${allocation.invoiceId || index}`} className="flex justify-between gap-3">
+                        <span className="text-text-muted">
+                          {allocation.kind === 'legacy' ? 'Unallocated opening balance' : invoice?.invoiceNo || 'Previous invoice'}
+                        </span>
+                        <span className="font-mono font-semibold">
+                          {currencySymbol}{allocation.amount.toFixed(2)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                  <div className="flex justify-between gap-3 border-t border-amber-500/20 pt-1.5 font-bold">
+                    <span>Total collected at checkout</span>
+                    <span className="font-mono">
+                      {currencySymbol}{(Math.abs(effectivePaid) + previousDuePaymentTotal).toFixed(2)}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

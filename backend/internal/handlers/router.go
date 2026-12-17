@@ -117,6 +117,13 @@ func RegisterRoutes(r *gin.Engine, d *Deps) {
 			sales.POST("", middleware.RequirePermission(models.TabType("pos")), d.CreateSale)
 		}
 
+		dueBills := authed.Group("")
+		dueBills.Use(middleware.RequireAnyPermission(models.TabType("pos"), models.TabType("due-khata")))
+		{
+			dueBills.GET("/due-bills", d.ListDueBills)
+			dueBills.POST("/due-payments", d.CreateDuePayment)
+		}
+
 		// Expenses
 		exp := authed.Group("/expenses")
 		exp.Use(middleware.RequirePermission(models.TabType("expenses")))

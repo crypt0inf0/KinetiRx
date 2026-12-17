@@ -15,11 +15,13 @@ import { getCurrencySymbol } from '../../utils/currency';
 import { getTodayISODate } from '../../utils/dateUtils';
 import { SearchClearButton } from '../SearchClearButton';
 import { useVirtualizedRows } from '../../hooks/useVirtualizedRows';
+import { dueBillingApi } from '../../lib/api';
 
 interface DueKhataTabProps {
   invoiceConfig?: InvoiceConfig;
   patientsDue: PatientRecord[];
   setPatientsDue: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
+  setPatientsDueRaw?: React.Dispatch<React.SetStateAction<PatientRecord[]>>;
   shopName: string;
   shopPhone: string;
 }
@@ -28,6 +30,7 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
   invoiceConfig,
   patientsDue,
   setPatientsDue,
+  setPatientsDueRaw,
   shopName,
   shopPhone,
 }) => {
@@ -74,31 +77,55 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
     window.open(url, '_blank');
   };
 
-  const handleCollectDue = (patientId: string) => {
+  const handleCollectDue = async (patientId: string) => {
     const p = patientsDue.find(item => item.id === patientId);
     if (!p) return;
 
-    const collectedInput = prompt(
-      `Collect due payment for ${p.name} (Current Outstanding: ${currencySymbol}${p.totalDue.toFixed(2)}):`,
-      p.totalDue.toString()
-    );
-
-    if (collectedInput !== null) {
-      const amount = parseFloat(collectedInput);
-      if (!isNaN(amount) && amount > 0) {
-        setPatientsDue(prev =>
-          prev
-            .map(item => {
-              if (item.id === patientId) {
-                const newDue = Math.max(0, item.totalDue - amount);
-                return { ...item, totalDue: newDue, lastDate: getTodayISODate() };
-              }
-              return item;
-            })
-            .filter(item => item.totalDue > 0)
-        );
-        alert(`Collected ${currencySymbol}${amount.toFixed(2)} from ${p.name}. Balance updated!`);
+    try {
+      const dueSummary = await dueBillingApi.list(patientId);
+      if (dueSummary.legacyBalance <= 0.005) {
+        alert(`There is no unallocated legacy balance for ${p.name}. Select invoice balances from POS when taking a payment.`);
+        return;
       }
+
+      const method = prompt('Payment method (Cash, PhonePe / UPI, Card):', 'Cash');
+      if (!method?.trim()) return;
+      const collectedInput = prompt(
+        `Collect unallocated legacy balance for ${p.name} (up to ${currencySymbol}${dueSummary.legacyBalance.toFixed(2)}):`,
+        dueSummary.legacyBalance.toFixed(2)
+      );
+      if (collectedInput === null) return;
+      const amount = Number.parseFloat(collectedInput);
+      if (!Number.isFinite(amount) || amount <= 0 || amount > dueSummary.legacyBalance + 0.005) {
+        alert(`Enter an amount between ${currencySymbol}0.01 and ${currencySymbol}${dueSummary.legacyBalance.toFixed(2)}.`);
+        return;
+      }
+
+      const result = await dueBillingApi.pay({
+        patientRef: patientId,
+        payment: {
+          method: method.trim(),
+          allocations: [{ kind: 'legacy', amount: Number(amount.toFixed(2)) }],
+        },
+      });
+      const collectedDate = getTodayISODate();
+      const updatePatients = (prev: PatientRecord[]) =>
+        prev
+          .map(item => item.id === patientId
+            ? {
+              ...item,
+              totalDue: result.balance,
+              dueAmount: result.balance,
+              lastDate: collectedDate,
+              lastVisitDate: collectedDate,
+            }
+            : item)
+          .filter(item => item.totalDue > 0.005);
+      if (setPatientsDueRaw) setPatientsDueRaw(updatePatients);
+      else setPatientsDue(updatePatients);
+      alert(`Collected ${currencySymbol}${amount.toFixed(2)} from ${p.name}. Remaining balance: ${currencySymbol}${result.balance.toFixed(2)}.`);
+    } catch (error) {
+      alert(`Could not record this due payment. ${error instanceof Error ? error.message : ''}`);
     }
   };
 
@@ -131,7 +158,7 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
             <span>Patient Due Register</span>
           </h3>
           <p className="text-xs text-text-muted mt-1">
-            Track customer credit balances, send instant WhatsApp reminders, and collect settlements.
+            Track customer balances and reminders. Select invoice balances in POS; this action collects only unallocated opening balances.
           </p>
         </div>
 
@@ -223,6 +250,7 @@ export const DueKhataTab: React.FC<DueKhataTabProps> = ({
                         </button>
                         <button
                           onClick={() => handleCollectDue(p.id)}
+                          title="Collect unallocated opening balance"
                           className="bg-danger/15 hover:bg-danger/25 text-danger border border-danger/30 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition backdrop-blur-sm cursor-pointer"
                         >
                           <HandCoins className="w-3.5 h-3.5" /> Collect
